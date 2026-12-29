@@ -76,8 +76,7 @@ html.js:not(.anim-fallback) .beacon-head .page-title {
   animation: page-rise 600ms var(--ease-out-expo) 160ms backwards;
 }
 
-html.js:not(.anim-fallback) .page-head .page-pill,
-html.js:not(.anim-fallback) .beacon-head .beacon-reset {
+html.js:not(.anim-fallback) .page-head .page-pill {
   animation: page-rise 480ms var(--ease-out-expo) 300ms backwards;
 }
 

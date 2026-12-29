@@ -87,7 +87,6 @@ export const zh = {
   'beacon.eyebrow': '信标阵列 · BEACON ARRAY',
   'beacon.lead': '信标沿测区的等高线而立，每一座都指向一处站外站点。它们替观测站把天线伸得更远，在各自的频段里安静地亮着。',
   'beacon.navLabel': '移动镜头到信标',
-  'beacon.reset': '回到全景',
   'beacon.external': '打开站点',
 
   /* — 记录阅读页 — */

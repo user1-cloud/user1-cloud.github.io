@@ -82,7 +82,6 @@ export const en: Record<MessageKey, string> = {
   'beacon.lead':
     'Beacons stand along the survey contours, each pointing to a site beyond the observatory — antennas reaching farther out, quietly lit on their own bands.',
   'beacon.navLabel': 'Move the camera to a beacon',
-  'beacon.reset': 'Reset to overview',
   'beacon.external': 'Open site',
 
   'article.tocLabel': 'Record contents',

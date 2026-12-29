@@ -31,10 +31,6 @@ const navItems = BEACONS.map((entry, index) => ({
     <main id="main" tabindex="-1" class="beacon-main">
       <header class="beacon-head">
         <h1 class="page-title" data-i18n="beacon.title">信标</h1>
-        <button type="button" class="beacon-reset page-pill pill-btn" data-beacon-reset hidden>
-          <span aria-hidden="true">←</span>
-          <span data-i18n="beacon.reset">回到全景</span>
-        </button>
       </header>
 
       <div class="beacon-overlay" data-beacon-overlay aria-live="polite">
@@ -300,8 +296,6 @@ const navItems = BEACONS.map((entry, index) => ({
       intros.forEach((intro, key) => {
         intro.hidden = key !== selectedId;
       });
-      const reset = document.querySelector<HTMLElement>('[data-beacon-reset]');
-      if (reset) reset.hidden = !selectedId;
       if (selectedId && lastPoints.size > 0) {
         const point = lastPoints.get(selectedId);
         if (point) placeOne(selectedId, point);
@@ -342,11 +336,6 @@ const navItems = BEACONS.map((entry, index) => ({
       if (!isBeaconPage()) return;
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
-      const reset = target.closest<HTMLElement>('[data-beacon-reset]');
-      if (reset) {
-        event.preventDefault();
-        emitSelect(null);
-      }
     });
 
     window.addEventListener('resize', () => {
@@ -391,24 +380,6 @@ const navItems = BEACONS.map((entry, index) => ({
     z-index: 3;
     max-width: 340px;
     pointer-events: none;
-  }
-
-  .beacon-reset {
-    pointer-events: auto;
-    margin-top: 16px;
-    /* material: .pill-btn in styles/shell.css */
-    font-family: var(--font-cjk);
-    font-size: 0.72rem;
-    cursor: pointer;
-  }
-
-  .beacon-reset[hidden] {
-    display: none;
-  }
-
-  .beacon-reset:hover,
-  .beacon-reset:focus-visible {
-    color: var(--color-klein-600);
   }
 
   .beacon-overlay {
@@ -595,11 +566,6 @@ const navItems = BEACONS.map((entry, index) => ({
       top: 24px;
       left: var(--main-pad);
       max-width: calc(100vw - var(--main-pad) - 70px);
-    }
-
-    .beacon-reset {
-      margin-top: 10px;
-      padding: 7px 13px;
     }
   }
 
