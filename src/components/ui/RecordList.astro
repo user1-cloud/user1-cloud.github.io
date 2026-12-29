@@ -16,6 +16,7 @@ const { articles, idPrefix = 'article' } = Astro.props;
     <li class="item" id={`${idPrefix}-${article.id}`} style={`--i: ${index}`}>
       <a
         class="item__link"
+        data-glass="surface"
         href={article.href}
         data-cursor="signal"
         data-cursor-label="读取"
@@ -67,7 +68,7 @@ const { articles, idPrefix = 'article' } = Astro.props;
 <style>
   .items {
     display: grid;
-    gap: 2px;
+    gap: var(--space-3);
     margin: 0;
   }
 
@@ -82,11 +83,10 @@ const { articles, idPrefix = 'article' } = Astro.props;
     align-items: center;
     gap: var(--space-5);
     padding: var(--space-4);
-    border: 1px solid transparent;
     border-radius: var(--radius-lg);
+    /* material: [data-glass='surface'] in styles/glass.css */
     transition:
       background-color var(--dur-base) var(--ease-out-quart),
-      border-color var(--dur-base) var(--ease-out-quart),
       transform var(--dur-base) var(--ease-out-quart);
   }
 
@@ -179,8 +179,7 @@ const { articles, idPrefix = 'article' } = Astro.props;
   @media (hover: hover) and (pointer: fine) {
     .item__link:hover,
     .item__link:focus-visible {
-      border-color: var(--color-line);
-      background-color: color-mix(in oklab, var(--color-panel) 72%, transparent);
+      background-color: color-mix(in oklab, var(--color-klein-500) 7%, var(--color-glass-surface));
       transform: translateX(4px);
     }
 
