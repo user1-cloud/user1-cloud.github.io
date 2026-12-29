@@ -1,0 +1,528 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import { formatDate, getArticles } from '@/lib/articles';
+import { zh } from '@/i18n/zh';
+import { en } from '@/i18n/en';
+
+const articles = await getArticles();
+const latest = articles[0];
+const firstYear = articles[articles.length - 1]?.pubDate.getFullYear() ?? latest?.pubDate.getFullYear();
+
+const pad2 = (value: number) => String(value).padStart(2, '0');
+const monthKeyOf = (date: Date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}`;
+const monthMeta = new Map<string, { key: string; label: string; count: number }>();
+for (const article of articles) {
+  const key = monthKeyOf(article.pubDate);
+  const existing = monthMeta.get(key);
+  if (existing) existing.count += 1;
+  else {
+    monthMeta.set(key, {
+      key,
+      label: `${article.pubDate.getFullYear()}.${pad2(article.pubDate.getMonth() + 1)}`,
+      count: 1,
+    });
+  }
+}
+const months = [...monthMeta.values()];
+const navItems = months.map((month, index) => ({
+  id: `month-${month.key}`,
+  href: `#month-${month.key}`,
+  label: month.label,
+  weight: Math.max(0.34, 1 - index * 0.16),
+}));
+
+/* Deterministic, hand-shaped polyline: every row starts and ends at x = 28 so
+   the separate row SVGs join into one continuous irregular timeline. */
+const hash01 = (value: number): number => {
+  let h = Math.imul((value + 1) ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+const wiggle = (index: number, slot: number): number => {
+  const distance = 5 + hash01(index * 17 + slot * 31) * 6.5;
+  return hash01(index * 23 + slot * 47 + 5) > 0.5 ? distance : -distance;
+};
+const seenMonths = new Set<string>();
+const timelineRows = articles.map((article, row) => {
+  const points: string[] = [];
+  const total = articles.length;
+  const add = (x: number, y: number) => points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  if (total > 1) {
+    if (row > 0) {
+      add(28, 0);
+      add(28 + wiggle(row, 1), 10.5);
+      add(28 + wiggle(row, 2), 21.5);
+    }
+    add(28, 32);
+    if (row < total - 1) {
+      add(28 + wiggle(row, 3), 42.5);
+      add(28 + wiggle(row, 4), 53.5);
+      add(28, 64);
+    }
+  }
+  const monthKey = monthKeyOf(article.pubDate);
+  const isMonthStart = !seenMonths.has(monthKey);
+  seenMonths.add(monthKey);
+  const dirs = [article.dir1, article.dir2].filter((value): value is string => Boolean(value));
+  const categories = dirs.filter((value, dirIndex) => value !== dirs[dirIndex - 1]);
+  return { article, points: points.join(' '), monthKey, isMonthStart, categories };
+});
+---
+
+<BaseLayout
+  title={zh['archive.metaTitle']}
+  titleEn={en['archive.metaTitle']}
+  description={zh['archive.metaDescription']}
+  descriptionEn={en['archive.metaDescription']}
+  stage={{ kind: 'archive' }}
+  nav={{ items: navItems, labelKey: 'archive.navLabel', captionKey: 'nav.caption', display: 'title', spy: true }}
+>
+  <div class="page-shell">
+    <main id="main" tabindex="-1" class="page-main">
+      <header class="page-head">
+        <div class="page-top">
+          <h1 class="page-title" data-i18n="archive.title">记录归档</h1>
+          <a class="page-pill pill-btn" href="/articles/">
+            <span aria-hidden="true">←</span>
+            <span data-i18n="archive.back">最近记录</span>
+          </a>
+        </div>
+        <dl class="page-stats">
+          <div class="page-stat--lead">
+            <dt class="eyebrow" data-i18n="archive.statCount">记录</dt>
+            <dd class="num">{articles.length}</dd>
+          </div>
+          <div>
+            <dt class="eyebrow" data-i18n="archive.statYears">年份</dt>
+            <dd class="num">{firstYear} — {latest?.pubDate.getFullYear() ?? firstYear}</dd>
+          </div>
+          <div>
+            <dt class="eyebrow" data-i18n="archive.statLatest">最新一次记录</dt>
+            <dd class="num">{latest ? formatDate(latest.pubDate) : '—'}</dd>
+          </div>
+        </dl>
+      </header>
+
+      {articles.length > 0 ? (
+        <ol class="timeline" aria-label="按时间顺序排列的全部记录" data-i18n-aria-label="archive.timelineAria">
+          {timelineRows.map(({ article, points, monthKey, isMonthStart, categories }, index) => (
+            <li
+              class="entry"
+              id={isMonthStart ? `month-${monthKey}` : undefined}
+            >
+              <span class="entry__track" aria-hidden="true">
+                {points ? (
+                  <svg class="entry__line" viewBox="0 0 56 64" preserveAspectRatio="none">
+                    <polyline points={points} vector-effect="non-scaling-stroke" />
+                  </svg>
+                ) : null}
+                <span class={index === 0 ? 'entry__node is-latest' : 'entry__node'}></span>
+              </span>
+
+              <a
+                class="entry__card"
+                data-glass="surface"
+                href={article.href}
+                data-cursor="signal"
+                data-cursor-label="读取"
+                data-i18n-cursor-label="signals.open"
+              >
+                <time class="entry__date num" datetime={article.pubDate.toISOString().slice(0, 10)}>
+                  {formatDate(article.pubDate)}
+                </time>
+                <span class="entry__heading">
+                  <span
+                    class="entry__title"
+                    data-bilingual
+                    data-zh={article.title}
+                    data-en={article.titleEn}>{article.title}</span>
+                  {categories.length > 0 ? (
+                    <span class="entry__category" title={categories.join(' / ')}>
+                      {categories.map((part, partIndex) => (
+                        <>
+                          {partIndex > 0 ? <span class="entry__category-sep" aria-hidden="true">/</span> : null}
+                          <span class={partIndex < categories.length - 1 ? 'entry__category-parent' : 'entry__category-leaf'}>
+                            {part}
+                          </span>
+                        </>
+                      ))}
+                    </span>
+                  ) : null}
+                </span>
+                <span class="entry__tags" data-entry-tags>
+                  {article.tags.map((tag) => (
+                    <span class="entry__tag pill-chip">{tag}</span>
+                  ))}
+                  <span class="entry__tag entry__more pill-chip" hidden></span>
+                </span>
+                <span class="entry__arrow" aria-hidden="true">→</span>
+              </a>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+
+      {articles.length === 0 ? (
+        <p class="page-empty">
+          <span data-i18n="archive.emptyBefore">归档里还没有记录。往 </span><code>src/content/articles/</code><span data-i18n="archive.emptyAfter"> 里放一份 Markdown 就会出现。</span>
+        </p>
+      ) : null}
+    </main>
+  </div>
+</BaseLayout>
+
+<script>
+  /**
+   * Fit as many tag chips as the remaining card width allows. The tags region
+   * takes whatever space is left after date / title / category / arrow; chips
+   * are revealed from left to right and the rest collapse into a `+N` chip.
+   * Recomputed on container resize (window resize, locale switch) and once
+   * web fonts have settled, because glyph widths change the chip widths.
+   */
+  const FIT_EPSILON = 0.5;
+
+  function updateTagFit(host: HTMLElement) {
+    const chips = Array.from(host.querySelectorAll<HTMLElement>('.entry__tag:not(.entry__more)'));
+    const more = host.querySelector<HTMLElement>('.entry__more');
+    if (chips.length === 0) {
+      host.classList.add('is-ready');
+      return;
+    }
+
+    chips.forEach((chip) => {
+      chip.hidden = false;
+    });
+    if (more) {
+      more.hidden = false;
+      more.textContent = `+${chips.length}`;
+    }
+
+    const widths = chips.map((chip) => chip.getBoundingClientRect().width);
+    const moreWidth = more ? more.getBoundingClientRect().width : 0;
+    const gap = Number.parseFloat(getComputedStyle(host).columnGap) || 0;
+    const available = host.clientWidth + FIT_EPSILON;
+
+    const totalAll = widths.reduce((sum, width, index) => sum + width + (index > 0 ? gap : 0), 0);
+    if (totalAll <= available) {
+      if (more) more.hidden = true;
+      host.classList.add('is-ready');
+      return;
+    }
+
+    let shown = 0;
+    if (more) {
+      // Reserve room for the `+N` chip and fit the longest prefix that leaves it visible.
+      let used = 0;
+      for (let count = 1; count < widths.length; count++) {
+        used += (count > 1 ? gap : 0) + widths[count - 1]!;
+        if (used + gap + moreWidth <= available) shown = count;
+        else break;
+      }
+      if (shown > 0) {
+        more.textContent = `+${widths.length - shown}`;
+        more.hidden = false;
+      } else if (moreWidth <= available) {
+        more.textContent = `+${widths.length}`;
+        more.hidden = false;
+      } else {
+        more.hidden = true;
+      }
+    } else {
+      let used = 0;
+      for (let index = 0; index < widths.length; index++) {
+        used += (index > 0 ? gap : 0) + widths[index]!;
+        if (used > available) break;
+        shown = index + 1;
+      }
+    }
+
+    chips.forEach((chip, index) => {
+      chip.hidden = index >= shown;
+    });
+    host.classList.add('is-ready');
+  }
+
+  let tagObserver: ResizeObserver | null = null;
+
+  function initArchiveTagFit() {
+    tagObserver?.disconnect();
+    tagObserver = null;
+
+    const hosts = Array.from(document.querySelectorAll<HTMLElement>('[data-entry-tags]'));
+    if (hosts.length === 0) return;
+
+    const runAll = () => hosts.forEach((host) => updateTagFit(host));
+    runAll();
+
+    if ('ResizeObserver' in window) {
+      tagObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) updateTagFit(entry.target as HTMLElement);
+      });
+      hosts.forEach((host) => tagObserver!.observe(host));
+    }
+
+    document.fonts?.ready.then(runAll).catch(() => {});
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initArchiveTagFit, { once: true });
+  } else {
+    initArchiveTagFit();
+  }
+  document.addEventListener('astro:page-load', initArchiveTagFit);
+</script>
+
+<style>
+  /* — compact chronological timeline — */
+  .timeline {
+    display: grid;
+    gap: 0;
+    margin: var(--space-8) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .entry {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    align-items: center;
+    height: 64px;
+    min-width: 0;
+    scroll-margin-top: clamp(32px, 8vh, 80px);
+  }
+
+  .entry__track {
+    position: relative;
+    display: block;
+    align-self: stretch;
+  }
+
+  .entry__line {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    color: color-mix(in oklab, var(--color-ink) 27%, transparent);
+  }
+
+  .entry__line polyline {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.25px;
+    stroke-linecap: butt;
+    stroke-linejoin: round;
+  }
+
+  .entry__node {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    z-index: 1;
+    width: 11px;
+    height: 11px;
+    border: 1.25px solid color-mix(in oklab, var(--color-ink) 48%, transparent);
+    border-radius: 50%;
+    background-color: var(--color-paper);
+    transform: translate(-50%, -50%);
+    transition:
+      border-color var(--dur-quick) var(--ease-out-quart),
+      box-shadow var(--dur-quick) var(--ease-out-quart);
+  }
+
+  .entry__node::after {
+    content: '';
+    position: absolute;
+    inset: 2.25px;
+    border-radius: 50%;
+    background-color: var(--color-klein-500);
+    opacity: 0;
+    transform: scale(0.4);
+    transition:
+      opacity var(--dur-quick) var(--ease-out-quart),
+      transform var(--dur-base) var(--ease-out-expo);
+  }
+
+  .entry__node.is-latest::after,
+  .entry:hover .entry__node::after,
+  .entry:focus-within .entry__node::after {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .entry:hover .entry__node,
+  .entry:focus-within .entry__node {
+    border-color: var(--color-klein-500);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-klein-400) 14%, transparent);
+  }
+
+  .entry__card {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: 46px;
+    min-width: 0;
+    padding: 0 14px 0 17px;
+    border-radius: var(--radius-md);
+    /* material: [data-glass='surface'] in styles/glass.css */
+    transition:
+      background-color var(--dur-base) var(--ease-out-quart),
+      transform var(--dur-base) var(--ease-out-quart);
+  }
+
+  .entry__date {
+    flex: none;
+    color: var(--color-muted);
+    font-family: var(--font-ui);
+    font-size: var(--fs-label);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .entry__heading {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .entry__title {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: 1.02rem;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: color var(--dur-quick) var(--ease-out-quart);
+  }
+
+  .entry__category {
+    display: inline-flex;
+    flex: none;
+    align-items: baseline;
+    gap: 4px;
+    color: var(--color-muted);
+    font-family: var(--font-ui);
+    font-size: var(--fs-label);
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .entry__category-sep {
+    color: var(--color-faint);
+    font-weight: 400;
+  }
+
+  .entry__tags {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .entry__tag {
+    flex: none;
+    /* material: .pill-chip in styles/shell.css */
+  }
+
+  .entry__tag[hidden] {
+    display: none;
+  }
+
+  /* Hide the raw chips for the one frame before the fit pass runs. */
+  :global(html.js) .entry__tags:not(.is-ready) .entry__tag {
+    visibility: hidden;
+  }
+
+  .entry__more {
+    color: var(--color-muted);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+  }
+
+  .entry__arrow {
+    flex: none;
+    color: var(--color-muted);
+    font-family: var(--font-ui);
+    font-size: 0.92rem;
+    line-height: 1;
+    transition:
+      color var(--dur-quick) var(--ease-out-quart),
+      transform var(--dur-base) var(--ease-out-expo);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .entry__card:hover,
+    .entry__card:focus-visible {
+      background-color: color-mix(in oklab, var(--color-klein-500) 7%, var(--color-glass-surface));
+      transform: translateX(4px);
+    }
+
+    .entry__card:hover .entry__title,
+    .entry__card:focus-visible .entry__title {
+      color: var(--color-klein-600);
+    }
+
+    .entry__card:hover .entry__arrow,
+    .entry__card:focus-visible .entry__arrow {
+      color: var(--color-klein-600);
+      transform: translateX(3px);
+    }
+  }
+
+  @media (max-width: 639px) {
+    .entry {
+      grid-template-columns: 44px minmax(0, 1fr);
+      height: 60px;
+    }
+
+    .entry__card {
+      gap: 8px;
+      height: 44px;
+      padding: 0 10px 0 12px;
+    }
+
+    .entry__date {
+      font-size: 0.68rem;
+    }
+
+    .entry__heading {
+      gap: 6px;
+    }
+
+    .entry__title {
+      font-size: 0.95rem;
+    }
+
+    .entry__category {
+      gap: 3px;
+      font-size: 0.66rem;
+    }
+
+    /* Narrow cards keep only the leaf category so tags still have room. */
+    .entry__category-parent,
+    .entry__category-sep {
+      display: none;
+    }
+
+    .entry__tags {
+      gap: 4px;
+    }
+
+    .page-stats div:nth-child(2),
+    .page-stats div:nth-child(3) {
+      display: none;
+    }
+  }
+</style>

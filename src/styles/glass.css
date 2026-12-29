@@ -1,0 +1,26 @@
+/* ============================================================================
+   Glass surfaces — borderless frosted glass that floats on a diffuse shadow.
+   Two frost levels, both reading tokens from tokens.css:
+
+     [data-glass='surface']  general UI panels — lighter fill, backdrop shows through
+     [data-glass='body']     long-form reading panels — denser fill + heavier blur
+
+   Usage: put the attribute on the element and give it its own border-radius.
+   No border is drawn, no inner highlight — only blur, tint and shadow.
+   ========================================================================== */
+
+[data-glass='surface'] {
+  border: 0;
+  background-color: var(--color-glass-surface);
+  -webkit-backdrop-filter: var(--glass-surface);
+  backdrop-filter: var(--glass-surface);
+  box-shadow: var(--shadow-glass);
+}
+
+[data-glass='body'] {
+  border: 0;
+  background-color: var(--color-glass-body);
+  -webkit-backdrop-filter: var(--glass-body);
+  backdrop-filter: var(--glass-body);
+  box-shadow: var(--shadow-glass);
+}

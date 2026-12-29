@@ -1,0 +1,209 @@
+---
+import '@/styles/tokens.css';
+import '@/styles/fonts.css';
+import '@/styles/base.css';
+import '@/styles/glass.css';
+import '@/styles/shell.css';
+import SkipLink from '@/components/ui/SkipLink.svelte';
+import PageI18n from '@/components/ui/PageI18n.svelte';
+import Stage from '@/components/ui/Stage.svelte';
+import SideRail from '@/components/ui/SideRail.svelte';
+import SignalNav from '@/components/ui/SignalNav.svelte';
+import ObservatoryCursor from '@/components/ui/ObservatoryCursor.svelte';
+import StatusRegion from '@/components/ui/StatusRegion.svelte';
+import { ClientRouter } from 'astro:transitions';
+import { zh } from '@/i18n/zh';
+import { en } from '@/i18n/en';
+import type { MessageKey } from '@/i18n';
+import { pageClassOf, serializeStageConfig, type StagePageConfig } from '@/lib/stageConfig';
+
+/** Right-hand section rail — shown on every page except home. */
+interface NavItem {
+  id: string;
+  href: string;
+  label: string;
+  labelEn?: string;
+  date?: string;
+  active?: boolean;
+  weight?: number;
+}
+interface NavConfig {
+  items: NavItem[];
+  label?: string;
+  labelKey?: MessageKey;
+  caption?: string;
+  captionKey?: MessageKey;
+  display?: 'date' | 'title';
+  spy?: boolean;
+  scroller?: string;
+  /** Items pick an in-page target (e.g. a beacon) instead of navigating. */
+  selectable?: boolean;
+}
+
+interface Props {
+  title?: string;
+  titleEn?: string;
+  description?: string;
+  descriptionEn?: string;
+  /** Target background scene; its kind also decides the page class. */
+  stage?: StagePageConfig;
+  /**
+   * Home renders its own <Stage> inside `.scene`; the shared shell persists it
+   * across navigations. Every other page mounts the fixed backdrop here.
+   */
+  stageInline?: boolean;
+  /** Right-hand SignalNav config; omit on home (no right rail there). */
+  nav?: NavConfig;
+}
+
+const {
+  title = zh['meta.title'],
+  titleEn = en['meta.title'],
+  description = zh['meta.description'],
+  descriptionEn = en['meta.description'],
+  stage = { kind: 'home' } as StagePageConfig,
+  stageInline = false,
+  nav,
+} = Astro.props;
+
+const stageConfig = serializeStageConfig(stage);
+const pageClass = pageClassOf(stage);
+---
+
+<!doctype html>
+<html
+  lang="zh-CN"
+  class="no-js"
+  data-theme="paper"
+  data-title-zh={title}
+  data-title-en={titleEn}
+  data-description-zh={description}
+  data-description-en={descriptionEn}
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="generator" content={Astro.generator} />
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="alternate" type="application/rss+xml" title="Static Void Observatory" href="/rss.xml" />
+    <title>{title}</title>
+
+    <!-- The background stage is persisted across navigations: kill the root
+         cross-fade so the canvas is never frozen into the old/new snapshots. -->
+    <style is:inline>
+      ::view-transition-old(root),
+      ::view-transition-new(root) {
+        animation: none !important;
+        opacity: 1 !important;
+        mix-blend-mode: normal !important;
+      }
+    </style>
+
+    <ClientRouter />
+
+    <!-- no-flash bootstrap: switch on JS, restore theme + locale before first paint -->
+    <script is:inline>
+      (function () {
+        var d = document.documentElement;
+        function applyPrefs(root) {
+          root.className = 'js';
+          try {
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+              root.classList.add('anim-fallback');
+            }
+          } catch (e) {}
+          root.dataset.islands = 'ready';
+          /* Theme: a manual choice (persisted) always wins; otherwise follow
+             the OS colour scheme, so first visits and visitors who never touch
+             the toggle match the system. */
+          var theme = null;
+          try {
+            theme = localStorage.getItem('observatory:theme');
+          } catch (e) {}
+          if (theme !== 'void' && theme !== 'paper') {
+            theme = 'paper';
+            try {
+              if (window.matchMedia('(prefers-color-scheme: dark)').matches) theme = 'void';
+            } catch (e) {}
+          }
+          root.setAttribute('data-theme', theme);
+          return (function () {
+            try {
+              var locale = localStorage.getItem('observatory:locale');
+              if (locale === 'en') {
+                root.setAttribute('lang', 'en');
+                return true;
+              } else if (locale === 'zh') {
+                root.setAttribute('lang', 'zh-CN');
+              }
+            } catch (e) {
+              /* storage blocked — fall back to the server defaults */
+            }
+            return false;
+          })();
+        }
+        function applyDocMeta(doc, root, english) {
+          var title = english ? root.dataset.titleEn : root.dataset.titleZh;
+          if (title) doc.title = title;
+          var meta = doc.querySelector('meta[name="description"]');
+          if (meta) {
+            var desc = english ? root.dataset.descriptionEn : root.dataset.descriptionZh;
+            if (desc) meta.setAttribute('content', desc);
+          }
+        }
+        var isEnglish = applyPrefs(d);
+        if (isEnglish) applyDocMeta(document, d, true);
+
+        /* `anim-fallback` turns off every entrance "hidden" state:
+           - for people who asked for reduced motion (final state immediately)
+           - if the islands never hydrate (content must never stay invisible) */
+        function fallback() {
+          d.classList.add('anim-fallback');
+        }
+        try {
+          if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) fallback();
+        } catch (e) {}
+        window.setTimeout(function () {
+          if (d.dataset.islands !== 'ready') fallback();
+        }, 2600);
+
+        /* Astro's router swaps <html> attributes from the next document, which
+           would drop `js`, the saved theme and the locale. Patch them on the
+           incoming document before the swap so nothing flashes. */
+        document.addEventListener('astro:before-swap', function (event) {
+          var nextDoc = event.newDocument;
+          if (!nextDoc) return;
+          var nextRoot = nextDoc.documentElement;
+          var english = applyPrefs(nextRoot);
+          if (english) applyDocMeta(nextDoc, nextRoot, true);
+        });
+      })();
+    </script>
+  </head>
+
+  <body data-page-class={pageClass}>
+    <SkipLink client:load />
+    <PageI18n client:load />
+
+    <!-- Shared shell — mounted once per page, persisted across navigations:
+         Stage backdrop, left rail, right SignalNav (non-home), custom cursor,
+         status region. Only the page body inside the default slot changes. -->
+    {!stageInline && <Stage client:load transition:persist="observatory-stage" />}
+    <script is:inline type="application/json" id="stage-config" set:html={stageConfig}></script>
+
+    <slot />
+
+    <SideRail client:load transition:persist="site-rail" />
+    {nav && <SignalNav client:idle {...nav} />}
+    <ObservatoryCursor client:load transition:persist="site-cursor" />
+    <StatusRegion client:idle transition:persist="site-status" />
+
+    <script>
+      import { initSiteSmoothScroll } from '@/lib/smoothScroll';
+
+      initSiteSmoothScroll();
+    </script>
+  </body>
+</html>

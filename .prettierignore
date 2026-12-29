@@ -1,0 +1,7 @@
+dist/
+.astro/
+node_modules/
+.workbuddy/
+.wrangler/
+package-lock.json
+*.png

@@ -1,0 +1,114 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import RecordList from '@/components/ui/RecordList.astro';
+import { formatDate, getArticles } from '@/lib/articles';
+import { zh } from '@/i18n/zh';
+import { en } from '@/i18n/en';
+
+const allArticles = await getArticles();
+const records = allArticles.slice(0, 5);
+const latest = records[0];
+const navItems = records.map((article, index) => ({
+  id: `article-${article.id}`,
+  href: `#article-${article.id}`,
+  label: article.title,
+  labelEn: article.titleEn,
+  date: formatDate(article.pubDate),
+  weight: Math.max(0.3, 1 - index * 0.14),
+}));
+---
+
+<BaseLayout
+  title={zh['records.metaTitle']}
+  titleEn={en['records.metaTitle']}
+  description={zh['records.metaDescription']}
+  descriptionEn={en['records.metaDescription']}
+  stage={{ kind: 'record' }}
+  nav={{ items: navItems, labelKey: 'records.navLabel', captionKey: 'nav.caption', spy: true }}
+>
+  <div class="page-shell">
+    <main id="main" tabindex="-1" class="page-main">
+      <header class="page-head">
+        <div class="page-top">
+          <h1 class="page-title" data-i18n="records.title">最近记录</h1>
+          <a class="page-pill pill-btn" href="/articles/archive/">
+            <span data-i18n="records.all">全部记录</span>
+            <span class="num">{allArticles.length}</span>
+            <span aria-hidden="true">→</span>
+          </a>
+        </div>
+        <dl class="page-stats">
+          <div class="page-stat--lead">
+            <dt class="eyebrow" data-i18n="records.statCount">记录</dt>
+            <dd class="num">{records.length}</dd>
+          </div>
+          <div>
+            <dt class="eyebrow" data-i18n="records.statLatest">最新一次记录</dt>
+            <dd class="num">{latest ? formatDate(latest.pubDate) : '—'}</dd>
+          </div>
+        </dl>
+      </header>
+
+      <section class="recent" aria-label="最近的五条记录" data-i18n-aria-label="records.recentAria">
+        <RecordList articles={records} />
+      </section>
+
+      {records.length === 0 ? (
+        <p class="page-empty">
+          <span data-i18n="records.emptyBefore">还没有记录。往 </span><code>src/content/articles/</code><span data-i18n="records.emptyAfter"> 里放一份 Markdown 就会出现。</span>
+        </p>
+      ) : null}
+
+      {records.length > 0 ? (
+        <a class="page-pill pill-btn archive__more" href="/articles/archive/">
+          <span class="archive__more-label eyebrow" data-i18n="records.archiveLabel">记录归档</span>
+          <span
+            class="archive__more-text"
+            data-i18n="records.viewAll"
+            data-i18n-params={JSON.stringify({ count: allArticles.length })}
+          >查看全部 {allArticles.length} 条记录</span>
+          <span class="archive__more-arrow" aria-hidden="true">→</span>
+        </a>
+      ) : null}
+    </main>
+  </div>
+</BaseLayout>
+
+<style>
+  .recent {
+    margin-top: var(--space-8);
+  }
+
+  .archive__more {
+    display: flex;
+    width: 100%;
+    margin-top: var(--space-6);
+    padding: var(--space-4) var(--space-5);
+    justify-content: space-between;
+  }
+
+  .archive__more-label {
+    flex: none;
+  }
+
+  .archive__more-text {
+    flex: 1 1 auto;
+    font-family: var(--font-cjk);
+  }
+
+  .archive__more-arrow {
+    flex: none;
+    transition: transform var(--dur-base) var(--ease-out-expo);
+  }
+
+  .archive__more:hover .archive__more-arrow,
+  .archive__more:focus-visible .archive__more-arrow {
+    transform: translateX(4px);
+  }
+
+  @media (max-width: 639px) {
+    .page-stats div:nth-child(2) {
+      display: none;
+    }
+  }
+</style>

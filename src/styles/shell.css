@@ -1,0 +1,279 @@
+/* ──────────────────────────────────────────────────────────────────────────
+   Shared layout for the `panel` page class — records, archive, about and any
+   future subpage that is not home or an article. Kept as a global stylesheet
+   (not an Astro component) so slotted page markup can use the same classes:
+
+     .page-shell  full-height layer above the fixed Stage backdrop
+     .page-main   760px reading column
+     .page-head   title block closed by a hairline rule
+     .page-top    title + action row
+     .page-pill   small pill link / status chip
+     .page-stats  stat rows (<dl><div><dt/><dd/></div></dl>)
+     .page-empty  muted empty-state line (with inline <code>)
+   ────────────────────────────────────────────────────────────────────────── */
+
+.page-shell {
+  position: relative;
+  z-index: 1;
+  min-height: 100dvh;
+  /* Room below the last row so every #anchor can land at the reading line. */
+  padding-bottom: calc(100dvh - 300px);
+}
+
+.page-main {
+  width: min(760px, calc(100vw - 128px));
+  margin: clamp(64px, 9vh, 96px) 0 var(--space-12) clamp(88px, 7vw, 112px);
+  padding: 0;
+  outline: none;
+}
+
+.page-main:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.page-head {
+  padding-bottom: var(--space-7);
+  border-bottom: 1px solid var(--color-line-strong);
+}
+
+.page-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+/* Same title recipe as the article cover (.post__title in [...id].astro) */
+.page-title {
+  color: var(--color-ink);
+  font-family: var(--font-cjk);
+  font-size: clamp(2rem, 1.3rem + 2.4vw, 3.2rem);
+  font-weight: 800;
+  line-height: 1.16;
+  letter-spacing: 0.005em;
+  text-wrap: balance;
+}
+
+/* ── Page entrance timeline — the same rise cascade as the home hero:
+   title first, then action pill, then stats / channels one by one.
+   `backwards` fill (not `both`) so finished animations release transform/opacity
+   and never block hover lifts. ── */
+@keyframes page-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+html.js:not(.anim-fallback) .page-head .page-title,
+html.js:not(.anim-fallback) .beacon-head .page-title {
+  animation: page-rise 600ms var(--ease-out-expo) 160ms backwards;
+}
+
+html.js:not(.anim-fallback) .page-head .page-pill,
+html.js:not(.anim-fallback) .beacon-head .beacon-reset {
+  animation: page-rise 480ms var(--ease-out-expo) 300ms backwards;
+}
+
+html.js:not(.anim-fallback) .page-head .page-stats > * {
+  animation: page-rise 480ms var(--ease-out-expo) 340ms backwards;
+}
+
+html.js:not(.anim-fallback) .page-head .page-stats > :nth-child(2) {
+  animation-delay: 400ms;
+}
+
+html.js:not(.anim-fallback) .page-head .page-stats > :nth-child(3) {
+  animation-delay: 460ms;
+}
+
+html.js:not(.anim-fallback) .page-head .page-stats > :nth-child(4) {
+  animation-delay: 520ms;
+}
+
+html.js:not(.anim-fallback) .page-head .channels li {
+  animation: page-rise 460ms var(--ease-out-expo) 520ms backwards;
+}
+
+html.js:not(.anim-fallback) .page-head .channels li:nth-child(2) {
+  animation-delay: 580ms;
+}
+
+html.js:not(.anim-fallback) .page-head .channels li:nth-child(3) {
+  animation-delay: 640ms;
+}
+
+/* ── Shared pill-control material: the raised bevel of the home hero 「进入」
+   button (EnterButton). Any capsule action should carry `.pill-btn`. ── */
+.pill-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid color-mix(in oklab, var(--color-line-strong) 65%, transparent);
+  border-radius: var(--radius-pill);
+  background-image: linear-gradient(180deg, var(--color-panel) 0%, var(--color-panel-3) 100%);
+  box-shadow: var(--shadow-pill);
+  color: var(--color-ink);
+  font-family: var(--font-ui);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  transition-property: transform, box-shadow, border-color, background-color;
+  transition-duration: 260ms, var(--dur-quick), var(--dur-quick), var(--dur-quick);
+  transition-timing-function: var(--ease-out-quart);
+}
+
+.pill-btn > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* hover sheen (same sweep as EnterButton's) */
+.pill-btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: linear-gradient(
+    104deg,
+    transparent 24%,
+    color-mix(in oklab, var(--color-specular) 72%, transparent) 48%,
+    transparent 72%
+  );
+  transform: translateX(-130%);
+  opacity: 0;
+  transition: transform 420ms var(--ease-out-quart);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  a.pill-btn:hover,
+  a.pill-btn:focus-visible,
+  button.pill-btn:hover:not(:disabled),
+  button.pill-btn:focus-visible {
+    border-color: color-mix(in oklab, var(--color-klein-500) 34%, transparent);
+    box-shadow:
+      var(--shadow-pill),
+      0 6px 14px -8px color-mix(in oklab, var(--color-ink) 28%, transparent);
+    transform: translateY(-1px);
+  }
+
+  a.pill-btn:hover::after,
+  a.pill-btn:focus-visible::after,
+  button.pill-btn:hover:not(:disabled)::after,
+  button.pill-btn:focus-visible::after {
+    transform: translateX(60%);
+    opacity: 1;
+  }
+}
+
+a.pill-btn:active,
+button.pill-btn:active {
+  background-image: linear-gradient(180deg, var(--color-panel-3) 0%, var(--color-panel-3) 100%);
+  box-shadow: var(--shadow-raise);
+  transform: translateY(0.5px) scale(0.96);
+  transition-duration: var(--dur-press);
+}
+
+.page-pill {
+  gap: 8px;
+  padding: 9px 14px;
+}
+
+.page-pill .num {
+  color: var(--color-muted);
+  font-weight: 500;
+}
+
+/* ── Small quiet chip sharing the same bevel material (record / article tags) ── */
+.pill-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in oklab, var(--color-line-strong) 55%, transparent);
+  border-radius: var(--radius-pill);
+  background-image: linear-gradient(180deg, var(--color-panel) 0%, var(--color-panel-3) 100%);
+  box-shadow:
+    inset 0 1px 0 var(--color-specular),
+    inset 0 -1px 0 color-mix(in oklab, var(--color-ink) 6%, transparent),
+    0 2px 4px -2px color-mix(in oklab, var(--color-ink) 16%, transparent);
+  color: var(--color-ink-2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.page-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  margin-top: var(--space-7);
+}
+
+.page-stats div {
+  display: grid;
+  gap: 6px;
+}
+
+.page-stats dd {
+  color: var(--color-ink);
+  font-size: var(--fs-h3);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.page-stat--lead dd {
+  font-size: var(--fs-num);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.page-empty {
+  margin-top: var(--space-8);
+  color: var(--color-muted);
+}
+
+.page-empty code {
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xs);
+  background-color: var(--color-panel-3);
+  font-family: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 0.88em;
+}
+
+@media (max-width: 1099px) {
+  .page-shell {
+    padding-bottom: 0;
+  }
+
+  .page-main {
+    width: min(100% - 40px, 720px);
+    margin: 68px auto 116px;
+  }
+}
+
+@media (max-width: 639px) {
+  .page-main {
+    width: calc(100% - 28px);
+    margin: 56px auto 108px;
+  }
+
+  .page-pill {
+    padding: 7px 11px;
+  }
+}

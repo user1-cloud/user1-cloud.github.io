@@ -1,0 +1,1165 @@
+---
+import { render } from 'astro:content';
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import '@/styles/prose.css';
+import {
+  formatDate,
+  formatIsoDate,
+  getSortedEntries,
+  toArticle,
+  toTerrainArticle,
+} from '@/lib/articles';
+import { zh } from '@/i18n/zh';
+import { en } from '@/i18n/en';
+
+export async function getStaticPaths() {
+  const entries = await getSortedEntries();
+  const allArticles = entries.map(toArticle);
+
+  return entries.map((entry, index) => {
+    const article = allArticles[index]!;
+    const newer = allArticles[index - 1] ?? null;
+    const older = allArticles[index + 1] ?? null;
+    return {
+      params: { id: entry.id },
+      props: { entry, article, newer, older },
+    };
+  });
+}
+
+const { entry, article, newer, older } = Astro.props;
+const { Content } = await render(entry);
+const terrain = toTerrainArticle(article);
+
+const published = formatDate(article.pubDate);
+const publishedIso = formatIsoDate(article.pubDate);
+const updated = article.updatedDate ? formatDate(article.updatedDate) : null;
+const updatedIso = article.updatedDate ? formatIsoDate(article.updatedDate) : null;
+const category = [article.dir1, article.dir2].filter(Boolean).join(' / ');
+const sectionCount = Math.max(1, article.sections.length);
+const pad2 = (value: number) => String(value).padStart(2, '0');
+const outline = (article.sections.length > 0 ? article.sections : [{ heading: '', text: '' }]).map(
+  (section, index) => {
+    const hasBodyFallback = article.sections.length === 0;
+    const fallbackZh = hasBodyFallback
+      ? zh['article.bodyFallback']
+      : zh['article.sectionFallback'].replace('{n}', String(index + 1));
+    const fallbackEn = hasBodyFallback
+      ? en['article.bodyFallback']
+      : en['article.sectionFallback'].replace('{n}', String(index + 1));
+    return {
+      id: `section-${index + 1}`,
+      href: `#section-${index + 1}`,
+      label: section.heading || fallbackZh,
+      labelEn: section.heading || fallbackEn,
+      weight: Math.max(0.32, 1 - index * 0.16),
+    };
+  },
+);
+const pageTitleZh = `${article.title} · ${zh['meta.siteName']}`;
+const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
+---
+
+<BaseLayout
+  title={pageTitleZh}
+  titleEn={pageTitleEn}
+  description={article.description}
+  descriptionEn={article.descriptionEn}
+  stage={{ kind: 'article', article: terrain }}
+  nav={{
+    items: outline,
+    labelKey: 'article.tocLabel',
+    captionKey: 'nav.caption',
+    display: 'title',
+    spy: true,
+    scroller: '[data-article-reader]',
+  }}
+>
+  <div class="reader-shell">
+    <main id="main" tabindex="-1" class="reader">
+      <div class="article-scroll" data-article-reader data-reader-scroll>
+        <div class="reader-flow" data-reader-flow>
+        <section class="reader-hero" data-reader-hero aria-label="记录封面" data-i18n-aria-label="article.coverAria">
+          <div class="reader-hero__inner">
+            <a class="post__back" href="/articles/archive/">
+              <span aria-hidden="true">←</span>
+              <span data-i18n="article.back">记录归档</span>
+            </a>
+
+            <p class="post__eyebrow eyebrow">
+              {category ? (
+                <>
+                  <span>{category}</span>
+                  <span class="post__dot" aria-hidden="true"></span>
+                </>
+              ) : null}
+              <span class="num">{published}</span>
+            </p>
+
+            <h1
+              class="post__title"
+              data-bilingual
+              data-zh={article.title}
+              data-en={article.titleEn}>{article.title}</h1>
+            {article.titleEn !== article.title ? (
+              <p
+                class="post__title-en"
+                lang="en"
+                data-bilingual
+                data-zh={article.titleEn}
+                data-en={article.title}
+                data-zh-lang="en"
+                data-en-lang="zh-CN">{article.titleEn}</p>
+            ) : null}
+
+            <p
+              class="post__lead"
+              data-bilingual
+              data-zh={article.description}
+              data-en={article.descriptionEn}>{article.description}</p>
+
+            {article.heroImage ? (
+              <figure class="post__cover">
+                <img src={article.heroImage} alt="" loading="lazy" decoding="async" />
+              </figure>
+            ) : null}
+
+            {article.tags.length > 0 ? (
+              <ul class="post__tags" aria-label="标签" data-i18n-aria-label="article.tagsAria">
+                {article.tags.map((tag) => (
+                  <li class="tag pill-chip">{tag}</li>
+                ))}
+              </ul>
+            ) : null}
+
+            <dl class="post__meta">
+              <div>
+                <dt class="eyebrow" data-i18n="article.metaPublished">发布</dt>
+                <dd class="num"><time datetime={publishedIso}>{published}</time></dd>
+              </div>
+              {updated && updatedIso ? (
+                <div>
+                  <dt class="eyebrow" data-i18n="article.metaUpdated">修订</dt>
+                  <dd class="num"><time datetime={updatedIso}>{updated}</time></dd>
+                </div>
+              ) : null}
+              <div>
+                <dt class="eyebrow" data-i18n="article.metaReading">阅读</dt>
+                <dd
+                  class="num"
+                  data-i18n="article.readingTime"
+                  data-i18n-params={JSON.stringify({ minutes: article.readingMinutes })}
+                >约 {article.readingMinutes} 分钟</dd>
+              </div>
+              <div>
+                <dt class="eyebrow" data-i18n="article.metaSections">章节</dt>
+                <dd
+                  class="num"
+                  data-i18n="article.sectionCount"
+                  data-i18n-params={JSON.stringify({ count: sectionCount })}
+                >{sectionCount} 节</dd>
+              </div>
+            </dl>
+
+            <a class="reader-cue" href="#section-1" data-reader-next>
+              <span class="reader-cue__track" aria-hidden="true">
+                <span class="reader-cue__pulse"></span>
+              </span>
+              <span class="reader-cue__text" data-i18n="article.cue">向下滚动 · 进入正文</span>
+              <span
+                class="reader-cue__meta eyebrow num"
+                data-i18n="article.cueSections"
+                data-i18n-params={JSON.stringify({ count: sectionCount })}
+              >{sectionCount} SECTIONS</span>
+            </a>
+          </div>
+        </section>
+
+        <div class="reader-body" data-reader-body>
+          <article class="body-panel" data-glass="body" data-reader-panel>
+            <header class="body-panel__bar">
+              <span class="body-panel__label eyebrow" data-i18n="article.bodyLabel">BODY SIGNAL · 正文</span>
+              <span
+                class="body-panel__count num"
+                data-i18n="article.bodyCount"
+                data-i18n-params={JSON.stringify({ count: pad2(sectionCount) })}
+              >{pad2(sectionCount)} 节</span>
+            </header>
+            <div class="body-slide prose" data-reader-source>
+              <Content />
+            </div>
+            <footer class="body-panel__foot">
+              <nav class="post__pager" aria-label="记录导航" data-i18n-aria-label="article.pagerAria">
+                {newer ? (
+                  <a class="pager pager--prev" href={newer.href}>
+                    <span class="pager__dir eyebrow"><span aria-hidden="true">←</span> <span data-i18n="article.newer">较新一篇</span></span>
+                    <span
+                      class="pager__title"
+                      data-bilingual
+                      data-zh={newer.title}
+                      data-en={newer.titleEn}>{newer.title}</span>
+                  </a>
+                ) : (
+                  <span class="pager pager--empty" aria-hidden="true"></span>
+                )}
+
+                {older ? (
+                  <a class="pager pager--next" href={older.href}>
+                    <span class="pager__dir eyebrow"><span data-i18n="article.older">较早一篇</span> <span aria-hidden="true">→</span></span>
+                    <span
+                      class="pager__title"
+                      data-bilingual
+                      data-zh={older.title}
+                      data-en={older.titleEn}>{older.title}</span>
+                  </a>
+                ) : (
+                  <span class="pager pager--empty" aria-hidden="true"></span>
+                )}
+              </nav>
+            </footer>
+          </article>
+        </div>
+
+        <p class="sr-only" aria-live="polite" data-reader-live></p>
+        </div>
+      </div>
+    </main>
+  </div>
+</BaseLayout>
+
+<script>
+    import Lenis from 'lenis';
+    import { zh } from '@/i18n/zh';
+    import { en } from '@/i18n/en';
+    import type { MessageKey } from '@/i18n/zh';
+
+    type ReaderLocale = 'zh' | 'en';
+    const currentLocale = (): ReaderLocale =>
+      document.documentElement.lang.toLowerCase().startsWith('en') ? 'en' : 'zh';
+    const tr = (
+      locale: ReaderLocale,
+      key: MessageKey,
+      params?: Record<string, string | number>,
+    ): string => {
+      const table: Record<MessageKey, string> =
+        locale === 'en' ? en : (zh as unknown as Record<MessageKey, string>);
+      const template = table[key];
+      if (!params) return template;
+      return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
+        name in params ? String(params[name]) : `{${name}}`,
+      );
+    };
+
+    function initArticleReader() {
+      const reader = document.querySelector('[data-article-reader]') as HTMLElement | null;
+      if (!reader || reader.dataset.readerReady === '1') return;
+
+      const flow = reader.querySelector('[data-reader-flow]') as HTMLElement | null;
+      const bodyHost = reader.querySelector('[data-reader-body]') as HTMLElement | null;
+      const source = reader.querySelector('[data-reader-source]') as HTMLElement | null;
+      const panel = reader.querySelector('[data-reader-panel]') as HTMLElement | null;
+      if (!flow || !bodyHost || !source || !panel) return;
+
+      const initialLocale = currentLocale();
+
+      // One continuous body card: each `##` heading is a scroll target for the
+      // title sidebar and the in-card tick bar.
+      const headings = Array.from(source.querySelectorAll<HTMLHeadingElement>('h2'));
+      headings.forEach((heading, index) => {
+        heading.id = `section-${index + 1}`;
+      });
+      if (headings.length === 0) panel.id = 'section-1';
+
+      const pad2 = (value: number) => String(value).padStart(2, '0');
+      const bar = panel.querySelector<HTMLElement>('.body-panel__bar');
+      const count = panel.querySelector<HTMLElement>('.body-panel__count');
+      const updateCount = (locale: ReaderLocale) => {
+        if (!count) return;
+        const value = pad2(Math.max(1, headings.length));
+        count.textContent = tr(locale, 'article.bodyCount', { count: value });
+        count.dataset.i18nParams = JSON.stringify({ count: value });
+      };
+      updateCount(initialLocale);
+
+      const tickButtons: HTMLButtonElement[] = [];
+      let ticks: HTMLElement | null = null;
+      if (bar && headings.length > 1) {
+        const ticksEl = document.createElement('span');
+        ticks = ticksEl;
+        ticksEl.className = 'body-panel__ticks';
+        ticksEl.setAttribute('role', 'group');
+        ticksEl.setAttribute('aria-label', tr(initialLocale, 'article.sectionJumpAria'));
+
+        headings.forEach((heading, index) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'body-tick';
+          button.dataset.readerGoto = String(index + 1);
+          const fallback = tr(initialLocale, 'article.sectionFallback', { n: index + 1 });
+          const title = (heading.textContent ?? '').trim() || fallback;
+          button.setAttribute('aria-label', tr(initialLocale, 'article.sectionAria', { n: index + 1, title }));
+          button.title = title;
+          ticksEl.appendChild(button);
+          tickButtons.push(button);
+        });
+
+        if (count) bar.insertBefore(ticksEl, count);
+        else bar.appendChild(ticksEl);
+      }
+
+      reader.scrollTop = 0;
+
+      const topInFlow = (element: Element) =>
+        element.getBoundingClientRect().top - flow.getBoundingClientRect().top;
+      const bodyTop = () => topInFlow(bodyHost);
+
+      const easeMagnet = (t: number) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const easeSoft = (t: number) => 1 - Math.pow(1 - t, 3);
+
+      const lenis = new Lenis({
+        wrapper: reader,
+        content: flow,
+        eventsTarget: reader,
+        autoRaf: true,
+        smoothWheel: true,
+        smoothKeyboard: false,
+        syncTouch: false,
+        anchors: false,
+        autoToggle: false,
+        allowNestedScroll: false,
+        lerp: 0.085,
+        wheelMultiplier: 0.95,
+        respectReducedMotion: true,
+      });
+
+      const syncLenisToDom = () => {
+        // Scrollbar drags or external jumps can leave Lenis on a stale offset.
+        const current = reader.scrollTop;
+        if (Math.abs(current - lenis.animatedScroll) > 1) {
+          lenis.scrollTo(current, { immediate: true, force: true });
+        }
+      };
+      const magnetTo = (target: number) => {
+        syncLenisToDom();
+        lenis.scrollTo(target, {
+          duration: 1.05,
+          easing: easeMagnet,
+          lock: true,
+          force: true,
+        });
+      };
+      const enterBody = () => magnetTo(bodyTop());
+      const backToHero = () => magnetTo(0);
+      const scrollToElement = (element: HTMLElement) => {
+        syncLenisToDom();
+        lenis.scrollTo(element, {
+          duration: 0.95,
+          easing: easeMagnet,
+          lock: true,
+          force: true,
+        });
+      };
+
+      const controller = new AbortController();
+      const { signal } = controller;
+      let hudFrame = 0;
+      const clearReadingMode = () => document.documentElement.classList.remove('reader-body');
+
+      const syncReaderLocale = () => {
+        const locale = currentLocale();
+        updateCount(locale);
+        if (!ticks) return;
+        ticks.setAttribute('aria-label', tr(locale, 'article.sectionJumpAria'));
+        tickButtons.forEach((button, index) => {
+          const heading = headings[index];
+          const fallback = tr(locale, 'article.sectionFallback', { n: index + 1 });
+          const title = (heading?.textContent ?? '').trim() || fallback;
+          button.setAttribute('aria-label', tr(locale, 'article.sectionAria', { n: index + 1, title }));
+          button.title = title;
+        });
+      };
+      const localeObserver = new MutationObserver(syncReaderLocale);
+      localeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+
+      signal.addEventListener('abort', () => {
+        localeObserver.disconnect();
+        clearReadingMode();
+        lenis.destroy();
+        if (hudFrame) window.cancelAnimationFrame(hudFrame);
+      });
+
+      document.addEventListener(
+        'astro:before-swap',
+        () => {
+          controller.abort();
+        },
+        { once: true },
+      );
+
+      reader.addEventListener(
+        'click',
+        (event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          if (!target) return;
+
+          const goto = target.closest('[data-reader-goto]') as HTMLElement | null;
+          if (goto) {
+            event.preventDefault();
+            event.stopPropagation();
+            const next = Number(goto.dataset.readerGoto ?? '0');
+            const heading = headings[next - 1];
+            if (heading) scrollToElement(heading);
+            return;
+          }
+
+          const nextLink = target.closest('[data-reader-next]');
+          if (nextLink) {
+            event.preventDefault();
+            event.stopPropagation();
+            enterBody();
+          }
+        },
+        { signal },
+      );
+
+      // Section-title sidebar (mounted by the shared layout): glide the reader
+      // to the chosen heading. Delegated on `document` because the rail is no
+      // longer a descendant of `.reader-shell`.
+      document.addEventListener(
+        'click',
+        (event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          const link = target?.closest('.signal-nav__item') as HTMLAnchorElement | null;
+          if (!link) return;
+          const href = link.getAttribute('href') ?? '';
+          if (!href.startsWith('#section-')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const element = document.getElementById(decodeURIComponent(href.slice(1)));
+          if (element && reader.contains(element)) scrollToElement(element);
+        },
+        { signal },
+      );
+
+      // One magnetic crossing between the title cover and the article card.
+      // Anywhere in the cover region, a downward wheel/touch glides into the
+      // body; just inside the body, an upward gesture glides back to the cover.
+      const BOUNDARY_EPS = 4;
+      const RETURN_ZONE = 180;
+
+      reader.addEventListener(
+        'wheel',
+        (event) => {
+          if (event.ctrlKey) return;
+          if (lenis.isLocked) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+          }
+
+          const top = reader.scrollTop;
+          const body = bodyTop();
+
+          if (top < body - BOUNDARY_EPS) {
+            if (event.deltaY > 0) {
+              if (event.cancelable) event.preventDefault();
+              event.stopImmediatePropagation();
+              enterBody();
+              return;
+            }
+            if (event.deltaY < 0 && top > 2) {
+              if (event.cancelable) event.preventDefault();
+              event.stopImmediatePropagation();
+              backToHero();
+              return;
+            }
+          }
+
+          if (event.deltaY < 0 && top >= body - BOUNDARY_EPS && top <= body + RETURN_ZONE) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            backToHero();
+          }
+        },
+        { passive: false, capture: true, signal },
+      );
+
+      let touchStartY: number | null = null;
+      let touchStartX = 0;
+      let touchAtHero = false;
+      let touchCanReturn = false;
+      let touchLocked = false;
+
+      reader.addEventListener(
+        'touchstart',
+        (event) => {
+          if (lenis.isLocked || event.touches.length !== 1) return;
+          const touch = event.touches[0]!;
+          touchStartY = touch.clientY;
+          touchStartX = touch.clientX;
+          const top = reader.scrollTop;
+          const body = bodyTop();
+          touchAtHero = top < body - BOUNDARY_EPS;
+          touchCanReturn = !touchAtHero && top <= body + RETURN_ZONE;
+          touchLocked = false;
+        },
+        { passive: true, signal },
+      );
+
+      reader.addEventListener(
+        'touchmove',
+        (event) => {
+          if (lenis.isLocked || touchLocked) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+          }
+          if (touchStartY === null || event.touches.length !== 1) return;
+          const touch = event.touches[0]!;
+          const dy = touchStartY - touch.clientY;
+          const dx = Math.abs(touch.clientX - touchStartX);
+          if (Math.abs(dy) < Math.abs(dx)) return;
+
+          // Prevent the native pan (and Lenis's own touch handler) from the very
+          // first move so the magnetic glide stays in control of the boundary.
+          if (touchAtHero && dy > 0) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            if (dy >= 10 && !touchLocked) {
+              touchLocked = true;
+              enterBody();
+            }
+            return;
+          }
+          if ((touchAtHero && dy < 0 && reader.scrollTop > 2) || (touchCanReturn && dy < 0)) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            if (dy <= -10 && !touchLocked) {
+              touchLocked = true;
+              backToHero();
+            }
+          }
+        },
+        { passive: false, capture: true, signal },
+      );
+
+      const clearTouch = () => {
+        touchStartY = null;
+        touchLocked = false;
+      };
+      reader.addEventListener('touchend', clearTouch, { passive: true, signal });
+      reader.addEventListener('touchcancel', clearTouch, { passive: true, signal });
+
+      window.addEventListener(
+        'keydown',
+        (event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+          const target = event.target as HTMLElement | null;
+          if (target && !reader.contains(target) && target !== document.body) return;
+          const tag = target?.tagName ?? '';
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+          const key = event.key;
+          const isSpace = key === ' ' && tag !== 'BUTTON' && tag !== 'A';
+          const isDown = key === 'ArrowDown' || key === 'PageDown' || (isSpace && !event.shiftKey);
+          const isUp = key === 'ArrowUp' || key === 'PageUp' || (isSpace && event.shiftKey);
+          const isHome = key === 'Home';
+          const isEnd = key === 'End';
+          if (!isDown && !isUp && !isHome && !isEnd) return;
+
+          event.preventDefault();
+          if (lenis.isLocked) return;
+
+          const current = reader.scrollTop;
+          const body = bodyTop();
+          const pageStep = reader.clientHeight * 0.82;
+          const lineStep = Math.min(160, reader.clientHeight * 0.16);
+
+          if (isDown) {
+            if (current < body - BOUNDARY_EPS) {
+              enterBody();
+              return;
+            }
+            const step = key === 'ArrowDown' ? lineStep : pageStep;
+            lenis.scrollTo(Math.min(lenis.limit, lenis.targetScroll + step), {
+              duration: 0.55,
+              easing: easeSoft,
+              force: true,
+            });
+          } else if (isUp) {
+            if (current < body - BOUNDARY_EPS) {
+              if (current > 2) backToHero();
+              return;
+            }
+            const step = key === 'ArrowUp' ? lineStep : pageStep;
+            const next = lenis.targetScroll - step;
+            if (next <= body + RETURN_ZONE) {
+              backToHero();
+              return;
+            }
+            lenis.scrollTo(Math.max(0, next), {
+              duration: 0.55,
+              easing: easeSoft,
+              force: true,
+            });
+          } else if (isHome) {
+            lenis.scrollTo(0, { duration: 0.95, easing: easeMagnet, force: true });
+          } else {
+            lenis.scrollTo(lenis.limit, { duration: 0.95, easing: easeMagnet, force: true });
+          }
+        },
+        { signal },
+      );
+
+      const updateScrollState = () => {
+        hudFrame = 0;
+        const top = reader.scrollTop;
+        document.documentElement.classList.toggle('reader-body', top > bodyTop() * 0.55);
+
+        if (tickButtons.length > 0) {
+          const line = top + reader.clientHeight * 0.3;
+          let current = 0;
+          headings.forEach((heading, index) => {
+            if (topInFlow(heading) <= line) current = index;
+          });
+          tickButtons.forEach((button, index) => {
+            const active = index === current;
+            button.classList.toggle('is-active', active);
+            if (active) button.setAttribute('aria-current', 'true');
+            else button.removeAttribute('aria-current');
+          });
+        }
+      };
+      const scheduleScrollState = () => {
+        if (!hudFrame) hudFrame = window.requestAnimationFrame(updateScrollState);
+      };
+      reader.addEventListener('scroll', scheduleScrollState, { passive: true, signal });
+      updateScrollState();
+
+      reader.dataset.readerReady = '1';
+    }
+
+    document.addEventListener('astro:page-load', initArticleReader);
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initArticleReader, { once: true });
+    } else {
+      initArticleReader();
+    }
+  </script>
+
+
+
+
+
+<style is:global>
+  .reader-shell {
+    position: relative;
+    z-index: 1;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  
+  .reader-shell .reader {
+    height: 100dvh;
+    outline: none;
+  }
+
+  .reader-shell .reader:focus-visible {
+    outline: none;
+  }
+
+  /* — vertical scroller driven by Lenis; one magnetic crossing hero → body — */
+  .reader-shell .article-scroll {
+    height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scroll-behavior: auto;
+  }
+
+  .reader-shell .reader-flow {
+    position: relative;
+  }
+
+  /* — cover: transparent, no panel, takes the first viewport — */
+  .reader-shell .reader-hero {
+    display: flex;
+    align-items: center;
+    min-height: 100dvh;
+    padding: clamp(76px, 9vh, 104px) clamp(24px, 7vw, 96px) clamp(58px, 7vh, 80px)
+      clamp(88px, 7vw, 112px);
+  }
+
+  .reader-shell .reader-hero__inner {
+    width: min(640px, 60vw);
+  }
+
+  .reader-shell .post__back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: var(--space-5);
+    color: var(--color-muted);
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    transition: color var(--dur-quick) var(--ease-out-quart);
+  }
+
+  .reader-shell .post__back:hover {
+    color: var(--color-klein-600);
+  }
+
+  .reader-shell .post__eyebrow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .reader-shell .post__dot {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background-color: var(--color-faint);
+  }
+
+  .reader-shell .post__title {
+    max-width: 18em;
+    margin-top: 14px;
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: clamp(2rem, 1.3rem + 2.4vw, 3.2rem);
+    font-weight: 800;
+    line-height: 1.16;
+    letter-spacing: 0.005em;
+    text-wrap: balance;
+  }
+
+  .reader-shell .post__title-en {
+    margin-top: 10px;
+    color: var(--color-muted);
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    letter-spacing: 0.22em;
+  }
+
+  .reader-shell .post__lead {
+    max-width: 38em;
+    margin-top: var(--space-5);
+    color: var(--color-ink-2);
+    font-family: var(--font-cjk);
+    font-size: clamp(1.02rem, 0.94rem + 0.3vw, 1.2rem);
+    line-height: 1.8;
+    text-wrap: pretty;
+  }
+
+  .reader-shell .post__cover {
+    margin: var(--space-5) 0 0;
+  }
+
+  .reader-shell .post__cover img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-md);
+  }
+
+  .reader-shell .post__tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: var(--space-5) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .reader-shell .tag {
+    /* material: .pill-chip in styles/shell.css */
+    height: 24px;
+    padding: 0 10px;
+  }
+
+  .reader-shell .post__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4) var(--space-7);
+    margin: var(--space-6) 0 0;
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--color-line);
+  }
+
+  .reader-shell .post__meta div {
+    display: grid;
+    gap: 5px;
+  }
+
+  .reader-shell .post__meta dd {
+    color: var(--color-ink);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+
+  /* — cue to scroll into the body (a horizontal signal bar) — */
+  .reader-shell .reader-cue {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: var(--space-7);
+    padding: 4px 0;
+    color: var(--color-ink);
+    transition: color var(--dur-quick) var(--ease-out-quart);
+  }
+
+  .reader-shell .reader-cue__track {
+    position: relative;
+    display: block;
+    width: 52px;
+    height: 2px;
+    overflow: hidden;
+    border-radius: 2px;
+    background-color: color-mix(in oklab, var(--color-ink) 18%, transparent);
+  }
+
+  .reader-shell .reader-cue__pulse {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 18px;
+    border-radius: 2px;
+    background-color: var(--color-klein-500);
+    animation: reader-cue-pulse 2.2s var(--ease-inout-quart) infinite;
+  }
+
+  @keyframes reader-cue-pulse {
+    0% {
+      transform: translateX(-20px);
+      opacity: 0;
+    }
+    20% {
+      opacity: 1;
+    }
+    80% {
+      opacity: 1;
+    }
+    100% {
+      transform: translateX(54px);
+      opacity: 0;
+    }
+  }
+
+  .reader-shell .reader-cue__text {
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    letter-spacing: 0.05em;
+  }
+
+  .reader-shell .reader-cue__meta {
+    color: var(--color-muted);
+    letter-spacing: 0.1em;
+  }
+
+  .reader-shell .reader-cue:hover,
+  .reader-shell .reader-cue:focus-visible {
+    color: var(--color-klein-600);
+  }
+
+  .reader-shell .reader-cue:hover .reader-cue__track,
+  .reader-shell .reader-cue:focus-visible .reader-cue__track {
+    background-color: color-mix(in oklab, var(--color-klein-500) 22%, transparent);
+  }
+
+  /* — body: one continuous centered frosted card — */
+  .article-scroll .reader-body {
+    display: block;
+    padding: clamp(28px, 5vh, 56px) clamp(22px, 8vw, 96px)
+      calc(clamp(72px, 12vh, 140px) + clamp(180px, 36vh, 420px));
+  }
+
+  .article-scroll .body-panel {
+    display: flex;
+    flex-direction: column;
+    width: min(700px, 100%);
+    margin-inline: auto;
+    padding: clamp(20px, 2.5vw, 34px) clamp(18px, 2.8vw, 38px) clamp(18px, 2.2vw, 28px);
+    border-radius: var(--radius-xl);
+    /* material: [data-glass='body'] in styles/glass.css */
+    outline: none;
+  }
+
+  .article-scroll .body-panel__bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: var(--space-5);
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .article-scroll .body-panel__label {
+    white-space: nowrap;
+  }
+
+  .article-scroll .body-panel__ticks {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+  }
+
+  .article-scroll .body-tick {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    cursor: pointer;
+  }
+
+  .article-scroll .body-tick::before {
+    content: '';
+    display: block;
+    width: 100%;
+    height: 2px;
+    border-radius: 2px;
+    background-color: color-mix(in oklab, var(--color-ink) 20%, transparent);
+    transition:
+      background-color var(--dur-quick) var(--ease-out-quart),
+      height var(--dur-quick) var(--ease-out-quart),
+      transform var(--dur-quick) var(--ease-out-expo);
+  }
+
+  .article-scroll .body-tick:hover::before,
+  .article-scroll .body-tick:focus-visible::before {
+    height: 3px;
+    background-color: color-mix(in oklab, var(--color-klein-500) 60%, transparent);
+  }
+
+  .article-scroll .body-tick.is-active::before {
+    height: 3px;
+    background-color: var(--color-klein-500);
+    transform: scaleX(1.08);
+  }
+
+  .article-scroll .body-panel__count {
+    color: var(--color-muted);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .article-scroll .body-slide {
+    min-width: 0;
+  }
+
+  .article-scroll .body-slide > :first-child {
+    margin-top: 0;
+  }
+
+  .article-scroll .body-slide > :last-child {
+    margin-bottom: 0;
+  }
+
+  .article-scroll .body-slide > h2:first-child {
+    margin-top: 0;
+    margin-bottom: 1em;
+    padding-top: 0;
+    border-top: 0;
+    font-size: clamp(1.35rem, 1.15rem + 0.8vw, 1.75rem);
+  }
+
+  .article-scroll .body-panel__hint {
+    margin-top: var(--space-4);
+    color: var(--color-muted);
+    letter-spacing: 0.06em;
+    text-align: center;
+  }
+
+  .article-scroll .body-panel__foot {
+    margin-top: var(--space-4);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--color-line);
+  }
+
+  /* — pager — */
+  .article-scroll .post__pager {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .article-scroll .pager {
+    display: grid;
+    gap: 7px;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
+    background-color: color-mix(in oklab, var(--color-panel) 52%, transparent);
+    transition:
+      border-color var(--dur-quick) var(--ease-out-quart),
+      background-color var(--dur-quick) var(--ease-out-quart),
+      transform var(--dur-base) var(--ease-out-quart);
+  }
+
+  .article-scroll .pager--next {
+    justify-items: end;
+    text-align: right;
+  }
+
+  .article-scroll .pager--empty {
+    visibility: hidden;
+  }
+
+  .article-scroll .pager__dir {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .article-scroll .pager__title {
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: 0.98rem;
+    font-weight: 700;
+    line-height: 1.4;
+    transition: color var(--dur-quick) var(--ease-out-quart);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .article-scroll .pager:not(.pager--empty):hover,
+    .article-scroll .pager:not(.pager--empty):focus-visible {
+      border-color: var(--color-line-strong);
+      background-color: var(--color-panel);
+      box-shadow: var(--shadow-raise);
+      transform: translateY(-2px);
+    }
+
+    .article-scroll .pager:not(.pager--empty):hover .pager__title,
+    .article-scroll .pager:not(.pager--empty):focus-visible .pager__title {
+      color: var(--color-klein-600);
+    }
+  }
+
+  html.reader-body .obs-cursor__locator {
+    visibility: hidden !important;
+    opacity: 0 !important;
+  }
+
+  /* — responsive — */
+  @media (max-width: 1099px) {
+    .reader-shell .reader-hero {
+      padding: 76px 28px 64px clamp(88px, 7vw, 112px);
+    }
+
+    .reader-shell .reader-hero__inner {
+      width: min(640px, 68vw);
+    }
+
+    .article-scroll .reader-body {
+      padding-inline: 28px;
+    }
+  }
+
+  @media (max-width: 1023px) {
+    .reader-shell .reader-hero {
+      align-items: flex-start;
+      padding: 84px 22px 96px;
+    }
+
+    .reader-shell .reader-hero__inner {
+      width: min(680px, 100%);
+      margin: 0 auto;
+    }
+
+    .article-scroll .reader-body {
+      padding-inline: 20px;
+    }
+  }
+
+  @media (max-width: 639px) {
+    .reader-shell .reader-hero {
+      padding: 74px 20px 92px;
+    }
+
+    .reader-shell .post__lead {
+      font-size: 0.98rem;
+      line-height: 1.78;
+    }
+
+    .reader-shell .reader-cue {
+      margin-top: var(--space-6);
+    }
+
+    .reader-shell .reader-cue__meta {
+      display: none;
+    }
+
+    .article-scroll .reader-body {
+      padding: 24px 12px calc(84px + 24vh);
+    }
+
+    .article-scroll .body-panel {
+      padding: 18px 16px 16px;
+      border-radius: var(--radius-lg);
+    }
+
+    .article-scroll .body-panel__bar {
+      gap: 8px;
+      margin-bottom: var(--space-4);
+      padding-bottom: var(--space-3);
+    }
+
+    .article-scroll .body-panel__hint {
+      font-size: 0.56rem;
+      letter-spacing: 0.04em;
+    }
+
+    .article-scroll .post__pager {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+
+    .article-scroll .pager {
+      padding: 10px 12px;
+    }
+
+    .article-scroll .pager--empty {
+      display: none;
+    }
+
+    .article-scroll .pager--next {
+      justify-items: start;
+      text-align: left;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .article-scroll .body-panel__label {
+      display: none;
+    }
+
+    .article-scroll .body-panel__ticks {
+      margin-left: 0;
+    }
+
+    .article-scroll .body-panel__count {
+      margin-left: auto;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reader-shell .reader-cue__pulse {
+      animation: none;
+      transform: translateX(17px);
+      opacity: 1;
+    }
+  }
+</style>

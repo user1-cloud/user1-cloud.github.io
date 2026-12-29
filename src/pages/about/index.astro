@@ -1,0 +1,422 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import StationChannels from '@/components/ui/StationChannels.svelte';
+import { STATION } from '@/content/station';
+import { formatDate, formatIsoDate, getArticles } from '@/lib/articles';
+import { zh } from '@/i18n/zh';
+import { en } from '@/i18n/en';
+
+const articles = await getArticles();
+const totalRecords = articles.length;
+const totalChars = articles.reduce((sum, article) => sum + article.charCount, 0);
+const totalMinutes = articles.reduce((sum, article) => sum + article.readingMinutes, 0);
+const earliest = articles[articles.length - 1];
+const latest = articles[0];
+const founded = earliest ? formatDate(earliest.pubDate).slice(0, 7) : '—';
+const foundedIso = earliest ? formatIsoDate(earliest.pubDate) : undefined;
+const groupCount = (value: number): string => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/* Receiving bands: one band per record category (`dir2`, falling back to `dir1`). */
+const bandCounts = new Map<string, number>();
+for (const article of articles) {
+  const band = article.dir2 ?? article.dir1 ?? '未分类';
+  bandCounts.set(band, (bandCounts.get(band) ?? 0) + 1);
+}
+const bands = [...bandCounts.entries()]
+  .map(([name, count]) => ({ name, count }))
+  .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN'));
+const maxBand = Math.max(1, ...bands.map((band) => band.count));
+const bandRows = bands.map((band) => ({ ...band, ratio: band.count / maxBand }));
+
+const navItems = [
+  {
+    id: 'log',
+    href: '#log',
+    label: zh['about.sectionLog'],
+    labelEn: en['about.sectionLog'],
+    weight: 1,
+  },
+  {
+    id: 'params',
+    href: '#params',
+    label: zh['about.sectionParams'],
+    labelEn: en['about.sectionParams'],
+    weight: 0.72,
+  },
+  {
+    id: 'bands',
+    href: '#bands',
+    label: zh['about.sectionBands'],
+    labelEn: en['about.sectionBands'],
+    weight: 0.48,
+  },
+];
+
+---
+
+<BaseLayout
+  title={zh['about.metaTitle']}
+  titleEn={en['about.metaTitle']}
+  description={zh['about.metaDescription']}
+  descriptionEn={en['about.metaDescription']}
+  stage={{ kind: 'about' }}
+  nav={{ items: navItems, labelKey: 'about.navLabel', captionKey: 'nav.caption', display: 'title', spy: true }}
+>
+  <div class="page-shell">
+    <main id="main" tabindex="-1" class="page-main">
+      <header class="page-head">
+        <div class="page-top">
+          <h1 class="page-title" data-i18n="about.title">
+            关于
+          </h1>
+        </div>
+        <dl class="page-stats about__stats">
+          <div>
+            <dt class="eyebrow" data-i18n="about.statMaster">
+              站长
+            </dt>
+            <dd
+              class="about__master"
+              data-bilingual
+              data-zh={STATION.name}
+              data-en={STATION.nameEn}
+            >
+              {STATION.name}
+            </dd>
+          </div>
+          <div>
+            <dt class="eyebrow" data-i18n="about.statFounded">
+              建站
+            </dt>
+            <dd class="num">
+              <time datetime={foundedIso}>{founded}</time>
+            </dd>
+          </div>
+          <div>
+            <dt class="eyebrow" data-i18n="archive.statLatest">
+              最新一次记录
+            </dt>
+            <dd class="num">{latest ? formatDate(latest.pubDate) : '—'}</dd>
+          </div>
+        </dl>
+        <StationChannels client:load channels={STATION.channels} />
+      </header>
+
+      <section class="about__section" id="log">
+        <h2 class="about__heading">
+          <span class="about__index num" aria-hidden="true">
+            01
+          </span>
+          <span data-i18n="about.sectionLog">站志</span>
+        </h2>
+        <div class="log">
+          {STATION.log.zh.map((paragraph, index) => (
+            <p
+              class="log__p"
+              data-bilingual
+              data-zh={paragraph}
+              data-en={STATION.log.en[index] ?? paragraph}
+            >
+              {paragraph}
+            </p>
+          ))}
+        </div>
+      </section>
+
+      <section class="about__section" id="params">
+        <h2 class="about__heading">
+          <span class="about__index num" aria-hidden="true">
+            02
+          </span>
+          <span data-i18n="about.sectionParams">观测参数</span>
+        </h2>
+        <dl
+          class="readings"
+          data-glass="surface"
+          aria-label="由全部记录汇总的观测参数"
+          data-i18n-aria-label="about.readingsAria"
+        >
+          <div class="reading reading--lead">
+            <dt class="eyebrow" data-i18n="about.paramsRecords">
+              记录
+            </dt>
+            <dd class="reading__value num">{totalRecords}</dd>
+          </div>
+          <div class="reading">
+            <dt class="eyebrow" data-i18n="about.paramsChars">
+              累计字数
+            </dt>
+            <dd class="reading__value num">{groupCount(totalChars)}</dd>
+          </div>
+          <div class="reading">
+            <dt class="eyebrow" data-i18n="about.paramsReading">
+              累积预估时长
+            </dt>
+            <dd
+              class="reading__value num"
+              data-i18n="about.paramsReadingValue"
+              data-i18n-params={JSON.stringify({ minutes: totalMinutes })}
+            >
+              约 {totalMinutes} 分钟
+            </dd>
+          </div>
+          <div class="reading">
+            <dt class="eyebrow" data-i18n="about.paramsFirst">
+              首条记录
+            </dt>
+            <dd class="reading__value num">{earliest ? formatDate(earliest.pubDate) : '—'}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="about__section" id="bands">
+        <h2 class="about__heading">
+          <span class="about__index num" aria-hidden="true">
+            03
+          </span>
+          <span data-i18n="about.sectionBands">接收频段</span>
+        </h2>
+        {bandRows.length > 0 ? (
+          <ul
+            class="bands"
+            data-glass="surface"
+            aria-label="按栏目汇总的接收频段"
+            data-i18n-aria-label="about.bandsAria"
+          >
+            {bandRows.map((band, index) => (
+              <li class="band" aria-label={`${band.name} · ${band.count}`}>
+                <span class="band__name">{band.name}</span>
+                <span class="band__meter" aria-hidden="true">
+                  <span
+                    class="band__fill"
+                    style={`--w: ${band.ratio.toFixed(3)}; --i: ${index}`}
+                  ></span>
+                </span>
+                <span class="band__count num">{band.count}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p class="about__empty" data-i18n="about.bandsEmpty">
+            还没有记录，频段暂空。
+          </p>
+        )}
+      </section>
+    </main>
+  </div>
+</BaseLayout>
+
+<style>
+  .about__stats {
+    margin-top: var(--space-7);
+  }
+
+  .about__master {
+    font-family: var(--font-cjk);
+  }
+
+  .about__section {
+    margin-top: var(--space-8);
+    padding-top: var(--space-7);
+    border-top: 1px solid var(--color-line);
+    scroll-margin-top: clamp(32px, 8vh, 80px);
+  }
+
+  .page-head + .about__section {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .about__heading {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 0 0 var(--space-5);
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: 1.16rem;
+    font-weight: 700;
+    line-height: 1.4;
+    letter-spacing: 0.02em;
+  }
+
+  .about__index {
+    color: var(--color-klein-500);
+    font-family: var(--font-ui);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+  }
+
+  .log {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .log__p {
+    margin: 0;
+    color: var(--color-ink-2);
+    font-family: var(--font-cjk);
+    font-size: var(--fs-body);
+    line-height: 1.9;
+  }
+
+  .readings {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 0;
+    overflow: hidden;
+    border-radius: var(--radius-lg);
+    /* material: [data-glass='surface'] in styles/glass.css */
+  }
+
+  .reading {
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    padding: 16px 18px;
+    border-left: 1px solid var(--color-line);
+  }
+
+  .reading:first-child {
+    border-left: 0;
+  }
+
+  .reading__value {
+    color: var(--color-ink);
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  .reading--lead .reading__value {
+    color: var(--color-klein-600);
+    font-size: 2rem;
+    font-weight: 500;
+    line-height: 1;
+  }
+
+  .bands {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 6px 16px;
+    border-radius: var(--radius-lg);
+    /* material: [data-glass='surface'] in styles/glass.css */
+    list-style: none;
+  }
+
+  .band {
+    display: grid;
+    grid-template-columns: minmax(84px, 148px) minmax(0, 1fr) 28px;
+    align-items: center;
+    gap: 16px;
+    min-height: 44px;
+    padding: 0 2px;
+  }
+
+  .band__name {
+    overflow: hidden;
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: 0.95rem;
+    font-weight: 600;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .band__meter {
+    display: block;
+    height: 6px;
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background-color: color-mix(in oklab, var(--color-ink) 7%, transparent);
+  }
+
+  .band__fill {
+    display: block;
+    width: calc(var(--w, 1) * 100%);
+    min-width: 8px;
+    height: 100%;
+    border-radius: inherit;
+    background-color: var(--color-klein-500);
+    transform-origin: left center;
+  }
+
+  .band__count {
+    color: var(--color-muted);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    line-height: 1;
+    text-align: right;
+  }
+
+  .about__empty {
+    margin: 0;
+    color: var(--color-muted);
+    font-family: var(--font-cjk);
+    font-size: var(--fs-sm);
+    line-height: 1.7;
+  }
+
+  :global(html.js:not(.anim-fallback)) .band__fill {
+    transform: scaleX(0);
+    animation: band-grow 760ms var(--ease-out-expo) both;
+    animation-delay: calc(220ms + var(--i, 0) * 70ms);
+  }
+
+  @keyframes band-grow {
+    to {
+      transform: scaleX(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :global(html.js:not(.anim-fallback)) .band__fill {
+      transform: none;
+      animation: none;
+    }
+  }
+
+  @media (max-width: 639px) {
+    .about__stats div:nth-child(3) {
+      display: none;
+    }
+
+    .readings {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .reading {
+      padding: 14px 15px;
+    }
+
+    .reading:nth-child(3) {
+      border-left: 0;
+    }
+
+    .reading:nth-child(n + 3) {
+      border-top: 1px solid var(--color-line);
+    }
+
+    .reading__value {
+      font-size: 1.3rem;
+    }
+
+    .reading--lead .reading__value {
+      font-size: 1.75rem;
+    }
+
+    .band {
+      grid-template-columns: 88px minmax(0, 1fr) 20px;
+      gap: 10px;
+    }
+
+    .bands {
+      padding: 4px 12px;
+    }
+  }
+</style>
