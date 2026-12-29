@@ -14,7 +14,7 @@
   import {
     BEACON_VIEW,
     collectEdges,
-    StageRenderer,
+    createStageRenderer,
     type BeaconScreenPoint,
     type PanelModelKind,
     type RegisteredModel,
@@ -82,6 +82,12 @@
   const HOME_WHEEL_SPIN_GAIN = 0.0008;
   /** Drag input changes the turntable spin speed by this much per dragged pixel (rad/s). */
   const HOME_DRAG_SPIN_GAIN = 0.0016;
+  /** Touch drag turns the home dish directly per pixel (rad), so it tracks the finger. */
+  const TOUCH_HOME_ROTATE_GAIN = 0.0075;
+  /** Touch vertical drag tilts the home dish directly per pixel (rad). */
+  const TOUCH_HOME_TILT_GAIN = 0.0016;
+  /** Touch horizontal drag turns panel / article wireframes per pixel (rad). */
+  const TOUCH_PANEL_ROTATE_GAIN = 0.008;
   /**
    * Tiny ambient bias added to every page's wireframe turntable (rad/s), so the
    * model on every page keeps drifting gently instead of sitting perfectly still.
@@ -234,8 +240,13 @@
 
     const palette = readPalette();
     const telescope = buildRadioTelescope();
-    const renderer = new StageRenderer(canvas, telescope, toRendererPalette(palette));
+    const renderer = createStageRenderer(canvas, telescope, toRendererPalette(palette));
     const noise = new NoiseField(noiseCanvas, palette);
+    // Touch devices: keep the noise overlay at 1x and drop its blurred shadows.
+    const coarsePointer =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const noiseDprCap = coarsePointer ? 1 : 2;
+    noise.lowPower = coarsePointer;
     noise.setBaseCanvas(canvas);
 
     const terrainCache = new Map<string, TerrainMeshModel>();
@@ -416,8 +427,8 @@
     let progress = 1;
 
     let angle = 0;
-  /** Ambient bias accumulated on top of `angle` for the rendered model only. */
-  let biasAngle = 0;
+    /** Ambient bias accumulated on top of `angle` for the rendered model only. */
+    let biasAngle = 0;
     /** Home turntable angular velocity set by wheel / drag (rad/s), integrated into angle. */
     let homeSpin = 0;
     /** Wheel / drag commanded spin speed (rad/s); homeSpin eases toward it. */
@@ -447,6 +458,18 @@
     let dragPointerId = -1;
     let lastDragX = 0;
     let lastDragY = 0;
+    /** Window-level touch/pen drag state (works on top of cards and content panels). */
+    let touchDragId = -1;
+    let touchDragKind: 'home' | 'panel' | null = null;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchLastX = 0;
+    let touchLastY = 0;
+    let touchLastTime = 0;
+    let touchMoved = false;
+    let touchHorizontalLock = false;
+    let touchAngularVelocity = 0;
+    let suppressClickUntil = 0;
     /** Screen-space pointer repulsion on the wireframe (canvas-local CSS px). */
     let repelPointerInside = false;
     let repelPointerX = 0;
@@ -488,7 +511,7 @@
       if (rect.width < 2 || rect.height < 2) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       renderer.resize(rect.width, rect.height, dpr);
-      noise.resize(rect.width, rect.height, dpr);
+      noise.resize(rect.width, rect.height, Math.min(dpr, noiseDprCap));
       forceRender = true;
       lastRenderProgress = -1;
       wake();
@@ -732,7 +755,7 @@
         if (nextScene.model.kind === 'beacon') beaconField = nextScene.model.field;
         const anchor =
           selectedBeacon && beaconField
-            ? beaconField.beacons.find((entry) => entry.id === selectedBeacon) ?? null
+            ? (beaconField.beacons.find((entry) => entry.id === selectedBeacon) ?? null)
             : null;
         const [tx, tz] = anchor
           ? clampBeaconFocus(anchor.x, anchor.z, BEACON_FOCUS_ZOOM)
@@ -1134,7 +1157,9 @@
         return;
       }
       if (pageKind !== 'home') return;
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      // Mouse drag is handled directly on the canvas; touch and pen go through the
+      // window-level gesture handler so the drag also works over signal cards.
+      if (event.pointerType !== 'mouse' || event.button !== 0) return;
       dragging = true;
       dragPointerId = event.pointerId;
       lastDragX = event.clientX;
@@ -1149,10 +1174,7 @@
 
         if (beaconPinching && beaconPointers.size >= 2) {
           const pts = [...beaconPointers.values()];
-          const dist = Math.max(
-            1,
-            Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y),
-          );
+          const dist = Math.max(1, Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y));
           const nextZoom = clamp(
             beaconPinchStartZoom * (dist / beaconPinchStartDist),
             BEACON_ZOOM_MIN,
@@ -1223,7 +1245,8 @@
           event.type === 'pointerup';
         const wasTouch = event.pointerType !== 'mouse';
         beaconPointers.delete(event.pointerId);
-        if (canvas?.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+        if (canvas?.hasPointerCapture(event.pointerId))
+          canvas.releasePointerCapture(event.pointerId);
 
         if (wasTap && wasTouch) {
           beaconClickSuppressed = true;
@@ -1291,10 +1314,7 @@
       if (rawId && beaconField) {
         const anchor = beaconField.beacons.find((entry) => entry.id === rawId);
         if (anchor) {
-          targetZoom = Math.max(
-            BEACON_FOCUS_ZOOM,
-            Math.min(BEACON_ZOOM_MAX, beaconZoomT),
-          );
+          targetZoom = Math.max(BEACON_FOCUS_ZOOM, Math.min(BEACON_ZOOM_MAX, beaconZoomT));
           const clamped = clampBeaconFocus(anchor.x, anchor.z, targetZoom);
           tx = clamped[0];
           tz = clamped[1];
@@ -1333,6 +1353,123 @@
       if (!document.hidden) {
         lastTime = performance.now();
         wake();
+      }
+    };
+
+    /**
+     * Window-level touch / pen drag: directly turns the home dish (horizontal =
+     * turntable, vertical = elevation) and turns the ambient wireframe on
+     * panel / article pages. Vertical swipes on scrollable content pages are
+     * left untouched so page scrolling still works.
+     */
+    const resetTouchDrag = () => {
+      touchDragId = -1;
+      touchDragKind = null;
+      touchMoved = false;
+      touchHorizontalLock = false;
+      touchAngularVelocity = 0;
+    };
+
+    const onTouchDragDown = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') return;
+      if (pageKind === 'beacon') return;
+      if (touchDragId !== -1) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (
+        target &&
+        target.closest('#rail, .dock, nav, [role="dialog"], input, textarea, select, button')
+      ) {
+        return;
+      }
+      touchDragId = event.pointerId;
+      touchDragKind = pageKind === 'home' ? 'home' : 'panel';
+      touchStartX = event.clientX;
+      touchStartY = event.clientY;
+      touchLastX = event.clientX;
+      touchLastY = event.clientY;
+      touchLastTime = performance.now();
+      touchMoved = false;
+      touchHorizontalLock = false;
+      touchAngularVelocity = 0;
+    };
+
+    const onTouchDragMove = (event: PointerEvent) => {
+      if (event.pointerId !== touchDragId || !touchDragKind) return;
+      const dx = event.clientX - touchLastX;
+      const dy = event.clientY - touchLastY;
+      const totalX = event.clientX - touchStartX;
+      const totalY = event.clientY - touchStartY;
+      const now = performance.now();
+
+      if (!touchMoved) {
+        if (Math.hypot(totalX, totalY) < 6) return;
+        touchMoved = true;
+        touchLastX = event.clientX - dx;
+        touchLastY = event.clientY - dy;
+      }
+
+      if (touchDragKind === 'home') {
+        touchLastX = event.clientX;
+        touchLastY = event.clientY;
+        const dt = Math.max(8, now - touchLastTime) / 1000;
+        touchLastTime = now;
+        pointerDriven = true;
+        homeSpin = 0;
+        homeSpinTarget = 0;
+        homeElevationVelocity = 0;
+        angle += dx * TOUCH_HOME_ROTATE_GAIN;
+        homeElevationTarget = clamp(
+          homeElevationTarget - dy * TOUCH_HOME_TILT_GAIN,
+          ELEVATION_MIN_DEG * DEG,
+          ELEVATION_MAX_DEG * DEG,
+        );
+        homeElevation = homeElevationTarget;
+        touchAngularVelocity =
+          touchAngularVelocity * 0.5 + ((dx * TOUCH_HOME_ROTATE_GAIN) / dt) * 0.5;
+        wake();
+        return;
+      }
+
+      // Panel / article pages: only take over once the gesture is clearly
+      // horizontal so vertical content scrolling stays native.
+      if (!touchHorizontalLock) {
+        if (Math.abs(totalX) < 8) return;
+        if (Math.abs(totalY) * 1.1 > Math.abs(totalX)) {
+          resetTouchDrag();
+          return;
+        }
+        touchHorizontalLock = true;
+        touchLastX = event.clientX;
+        touchLastY = event.clientY;
+        return;
+      }
+      touchLastX = event.clientX;
+      touchLastY = event.clientY;
+      yawTarget += dx * TOUCH_PANEL_ROTATE_GAIN;
+      wake();
+    };
+
+    const onTouchDragUp = (event: PointerEvent) => {
+      if (event.pointerId !== touchDragId) return;
+      const kind = touchDragKind;
+      const moved = touchMoved;
+      const angularVelocity = touchAngularVelocity;
+      resetTouchDrag();
+      if (!moved) return;
+      suppressClickUntil = performance.now() + 420;
+      if (kind === 'home') {
+        homeSpin = prefersReducedMotion()
+          ? 0
+          : clamp(angularVelocity * 0.55, -HOME_MAX_SPIN_SPEED, HOME_MAX_SPIN_SPEED);
+      }
+      wake();
+    };
+
+    const onTouchDragClickCapture = (event: MouseEvent) => {
+      if (performance.now() < suppressClickUntil) {
+        event.preventDefault();
+        event.stopPropagation();
+        suppressClickUntil = 0;
       }
     };
 
@@ -1388,6 +1525,11 @@
     window.addEventListener('pointerover', onPrefetchPointer, { passive: true });
     window.addEventListener('focusin', onPrefetchFocus);
     window.addEventListener('pointerout', onPointerLeaveWindow, { passive: true });
+    window.addEventListener('pointerdown', onTouchDragDown, { capture: true, passive: true });
+    window.addEventListener('pointermove', onTouchDragMove, { capture: true, passive: true });
+    window.addEventListener('pointerup', onTouchDragUp, { capture: true, passive: true });
+    window.addEventListener('pointercancel', onTouchDragUp, { capture: true, passive: true });
+    window.addEventListener('click', onTouchDragClickCapture, true);
     window.addEventListener('blur', onWindowBlur);
     window.addEventListener('observatory:select', onBeaconSelect);
     window.addEventListener('keydown', onKeyDown);
@@ -1409,6 +1551,11 @@
       window.removeEventListener('pointerover', onPrefetchPointer);
       window.removeEventListener('focusin', onPrefetchFocus);
       window.removeEventListener('pointerout', onPointerLeaveWindow);
+      window.removeEventListener('pointerdown', onTouchDragDown, { capture: true });
+      window.removeEventListener('pointermove', onTouchDragMove, { capture: true });
+      window.removeEventListener('pointerup', onTouchDragUp, { capture: true });
+      window.removeEventListener('pointercancel', onTouchDragUp, { capture: true });
+      window.removeEventListener('click', onTouchDragClickCapture, true);
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('observatory:select', onBeaconSelect);
       window.removeEventListener('keydown', onKeyDown);
@@ -1416,6 +1563,7 @@
       canvas?.removeEventListener('click', onBeaconClick);
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('astro:after-swap', onAfterSwap);
+      renderer.dispose();
     };
   });
 </script>
@@ -1522,5 +1670,4 @@
   .stage.is-ready .stage__fallback {
     opacity: 0;
   }
-
 </style>

@@ -49,6 +49,9 @@ const signalArticles = (await getSignalArticles()).slice(0, 5);
     height: 100dvh;
     overflow: hidden;
     isolation: isolate;
+    /* Single fixed screen: keep touch gestures (even on signal cards) available
+       to the wireframe drag handler instead of native scroll / pull-to-refresh. */
+    touch-action: none;
   }
 
   .scene :global(.hero) {

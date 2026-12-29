@@ -154,6 +154,8 @@ function parseColor(
 }
 
 export class NoiseField {
+  /** Skip blur shadows (mobile / low-power): they force slow per-rect CPU blurs. */
+  lowPower = false;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly canvas: HTMLCanvasElement;
   private baseCanvas: HTMLCanvasElement | null = null;
@@ -438,16 +440,24 @@ export class NoiseField {
         ctx.strokeRect(dx + 0.5, dy + 0.5, drawW - 1, drawH - 1);
       } else if (slot.kind === 'solid') {
         ctx.globalAlpha = clamp(baseAlpha, 0, 0.95);
-        ctx.shadowColor = ink;
-        ctx.shadowBlur = 2.5;
-        ctx.fillRect(dx, dy, drawW, drawH);
-        ctx.shadowBlur = 0;
+        if (this.lowPower) {
+          ctx.fillRect(dx, dy, drawW, drawH);
+        } else {
+          ctx.shadowColor = ink;
+          ctx.shadowBlur = 2.5;
+          ctx.fillRect(dx, dy, drawW, drawH);
+          ctx.shadowBlur = 0;
+        }
       } else if (slot.kind === 'slab' || slot.kind === 'block') {
         ctx.globalAlpha = clamp(baseAlpha, 0, 0.26);
-        ctx.shadowColor = slot.tone === 'muted' ? muted : ink;
-        ctx.shadowBlur = slot.kind === 'slab' ? 12 : 5;
-        ctx.fillRect(dx, dy, drawW, drawH);
-        ctx.shadowBlur = 0;
+        if (this.lowPower) {
+          ctx.fillRect(dx, dy, drawW, drawH);
+        } else {
+          ctx.shadowColor = slot.tone === 'muted' ? muted : ink;
+          ctx.shadowBlur = slot.kind === 'slab' ? 12 : 5;
+          ctx.fillRect(dx, dy, drawW, drawH);
+          ctx.shadowBlur = 0;
+        }
       } else {
         ctx.globalAlpha = clamp(baseAlpha, 0, 0.4);
         ctx.fillRect(dx, dy, drawW, drawH);
@@ -616,7 +626,15 @@ export class NoiseField {
         ]
       : [
           { offset: 0, swing: 1, swell: 1, jag: 1, line: 1.2, alpha: 0.7, tone: 'ink' },
-          { offset: 5.5, swing: 0.95, swell: 1.05, jag: 0.92, line: 0.85, alpha: 0.44, tone: 'ink' },
+          {
+            offset: 5.5,
+            swing: 0.95,
+            swell: 1.05,
+            jag: 0.92,
+            line: 0.85,
+            alpha: 0.44,
+            tone: 'ink',
+          },
           { offset: -7, swing: 0.76, swell: 0.7, jag: 0.55, line: 0.7, alpha: 0.2, tone: 'muted' },
           { offset: 14, swing: 1.22, swell: 1.1, jag: 0.6, line: 0.64, alpha: 0.15, tone: 'muted' },
         ];
@@ -674,8 +692,12 @@ export class NoiseField {
       // Localised protrusions, only inside hot zones and grown from a smooth
       // envelope so they swell in rather than pop.
       const burstEnv =
-        hot * (0.5 + 0.5 * smoothstep(0.12, 0.88, 0.5 + 0.5 * fbm2(nx * 2.9 + fx * 2, ts * 1.4, seed + 53, 2)));
-      const burstShape = Math.pow(Math.abs(lin2(nx * 20 + fx * 4, ts * 1.9, seed + 59)), 1.25) * 1.45;
+        hot *
+        (0.5 +
+          0.5 *
+            smoothstep(0.12, 0.88, 0.5 + 0.5 * fbm2(nx * 2.9 + fx * 2, ts * 1.4, seed + 53, 2)));
+      const burstShape =
+        Math.pow(Math.abs(lin2(nx * 20 + fx * 4, ts * 1.9, seed + 59)), 1.25) * 1.45;
       const burst = -burstEnv * burstShape * swing * (0.72 + 0.95 * e) * spec.swing;
       const idle = calm * 0.72 * lin2(nx * 34 + layer * 7, ts * 2.1, seed + 71);
       return waveY + spec.offset * (1 + e * 0.5) + drift + swell + jag + burst + idle;
