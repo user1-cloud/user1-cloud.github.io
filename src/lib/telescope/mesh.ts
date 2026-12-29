@@ -287,8 +287,8 @@ function dishSurfacePoint(radius: number, angle: number): Vec3 {
 
 function buildDish(): MeshData {
   const b = new MeshBuilder();
-  const segments = 64;
-  const radialRings = 22;
+  const segments = 72;
+  const radialRings = 26;
 
   // 1. Paraboloid reflector skin: polar rings split into alternating triangles.
   const centerIndex = b.point(dishSurfacePoint(0, 0));
@@ -327,15 +327,15 @@ function buildDish(): MeshData {
   const rearInner: number[] = [];
   for (let j = 0; j < segments; j += 1) {
     const angle = (j / segments) * TAU;
-    innerFront.push(b.point(dishSurfacePoint(DISH_RADIUS - 0.27, angle)));
+    innerFront.push(b.point(dishSurfacePoint(DISH_RADIUS - 0.24, angle)));
     rearOuter.push(
-      b.point([DISH_RADIUS * Math.cos(angle), DISH_RADIUS * Math.sin(angle), DISH_RIM_Z - 0.36]),
+      b.point([DISH_RADIUS * Math.cos(angle), DISH_RADIUS * Math.sin(angle), DISH_RIM_Z - 0.4]),
     );
     rearInner.push(
       b.point([
-        (DISH_RADIUS - 0.27) * Math.cos(angle),
-        (DISH_RADIUS - 0.27) * Math.sin(angle),
-        DISH_RIM_Z - 0.36,
+        (DISH_RADIUS - 0.24) * Math.cos(angle),
+        (DISH_RADIUS - 0.24) * Math.sin(angle),
+        DISH_RIM_Z - 0.4,
       ]),
     );
   }
@@ -346,24 +346,27 @@ function buildDish(): MeshData {
     b.quad(innerFront[j]!, innerFront[n]!, rearInner[n]!, rearInner[j]!, true);
   }
 
-  // 3. Rear space-frame: central hub, 16 triangulated radial ribs and two chord rings.
-  addRingTube(b, [0, 0, 0.34], [0, 0, 1], 0.48, 0.8, 0.34, 32);
+  // 3. Rear space-frame: central hub, 32 fine radial ribs and two chord rings.
+  addRingTube(b, [0, 0, 0.3], [0, 0, 1], 0.4, 0.64, 0.3, 36);
   const midRing: Vec3[] = [];
   const outerRing: Vec3[] = [];
-  for (let k = 0; k < 16; k += 1) {
-    const angle = (k / 16) * TAU;
-    const hub: Vec3 = [0.68 * Math.cos(angle), 0.68 * Math.sin(angle), 0.34];
-    const rim = b.coordsOf(rearOuter[k * 4]!);
-    addLatticeBeam(b, hub, rim, 0.115, 5);
+  const ribCount = 32;
+  for (let k = 0; k < ribCount; k += 1) {
+    const angle = (k / ribCount) * TAU;
+    const hub: Vec3 = [0.58 * Math.cos(angle), 0.58 * Math.sin(angle), 0.3];
+    // rearOuter vertices sit on the dense reflector ring; sample matching angle.
+    const rimIndex = Math.round((k / ribCount) * segments) % segments;
+    const rim = b.coordsOf(rearOuter[rimIndex]!);
+    addLatticeBeam(b, hub, rim, 0.075, 5);
     midRing.push(mix3(hub, rim, 0.5));
     outerRing.push(mix3(hub, rim, 0.8));
   }
-  for (let k = 0; k < 16; k += 1) {
-    const n = (k + 1) % 16;
-    addLatticeBeam(b, midRing[k]!, midRing[n]!, 0.055, 1);
-    addLatticeBeam(b, outerRing[k]!, outerRing[n]!, 0.06, 1);
+  for (let k = 0; k < ribCount; k += 1) {
+    const n = (k + 1) % ribCount;
+    addLatticeBeam(b, midRing[k]!, midRing[n]!, 0.036, 1);
+    addLatticeBeam(b, outerRing[k]!, outerRing[n]!, 0.04, 1);
     // Short diagonal cross-ties make triangular web panels instead of loose rings.
-    addLatticeBeam(b, midRing[k]!, outerRing[n]!, 0.04, 1);
+    addLatticeBeam(b, midRing[k]!, outerRing[n]!, 0.026, 1);
   }
 
   // 4. Quadripod feed support: four tapered square lattice legs converging at focus.
@@ -372,13 +375,13 @@ function buildDish(): MeshData {
     const angle = Math.PI * 0.25 + (k * Math.PI) / 2;
     const attach = dishSurfacePoint(3.72, angle);
     const target: Vec3 = [0.44 * Math.cos(angle), 0.44 * Math.sin(angle), FOCAL_Z];
-    addLatticeBeam(b, attach, target, 0.175, 10);
+    addLatticeBeam(b, attach, target, 0.115, 12);
     legMid.push([attach, mix3(attach, target, 0.28), mix3(attach, target, 0.64), target]);
   }
   for (let k = 0; k < 4; k += 1) {
     const n = (k + 1) % 4;
-    addLatticeBeam(b, legMid[k]![1]!, legMid[n]![1]!, 0.042, 1);
-    addLatticeBeam(b, legMid[k]![2]!, legMid[n]![2]!, 0.036, 1);
+    addLatticeBeam(b, legMid[k]![1]!, legMid[n]![1]!, 0.028, 1);
+    addLatticeBeam(b, legMid[k]![2]!, legMid[n]![2]!, 0.024, 1);
   }
 
   // 5. Feed horn, focal collar and stepped receiver body.
@@ -390,11 +393,11 @@ function buildDish(): MeshData {
   addRingTube(b, [0, 0, 4.66], [0, 0, 1], 0.25, 0.33, 0.06, 24);
 
   // 6. Elevation axle, rear hub struts and counterweight block (dish-local origin = pivot).
-  addFrustum(b, [0, 0, 0], [1, 0, 0], 0.15, 0.15, 3.7, 20, 3, true);
-  addBox(b, [0, -0.42, -0.92], [1.5, 0.88, 0.75]);
+  addFrustum(b, [0, 0, 0], [1, 0, 0], 0.14, 0.14, 3.12, 20, 3, true);
+  addBox(b, [0, -0.38, -0.82], [1.2, 0.7, 0.62]);
   for (const s of [-1, 1]) {
-    addLatticeBeam(b, [s * 1.52, 0, 0], [s * 0.56, -0.2, -0.72], 0.12, 3);
-    addLatticeBeam(b, [s * 1.3, 0, 0], [s * 0.54, 0, 0.34], 0.13, 2);
+    addLatticeBeam(b, [s * 1.28, 0, 0], [s * 0.52, -0.18, -0.66], 0.075, 3);
+    addLatticeBeam(b, [s * 1.12, 0, 0], [s * 0.5, 0, 0.3], 0.08, 2);
   }
 
   return b.build();
@@ -404,28 +407,29 @@ function buildDish(): MeshData {
 function buildYoke(): MeshData {
   const b = new MeshBuilder();
 
-  // Turntable drum seated on the fixed bearing ring.
-  addRingTube(b, [0, 0.33, 0], [0, 1, 0], 0.6, 1.12, 0.24, 36);
-  addFrustum(b, [0, 0.52, 0], [0, 1, 0], 0.86, 0.66, 0.32, 24, 1, true);
+  // Slender turntable drum seated on the fixed bearing ring. Kept tight around
+  // the dish so the reflector, not the support, dominates the silhouette.
+  addRingTube(b, [0, 0.33, 0], [0, 1, 0], 0.48, 0.88, 0.22, 36);
+  addFrustum(b, [0, 0.52, 0], [0, 1, 0], 0.7, 0.54, 0.3, 24, 1, true);
 
   // Two A-frame lattice columns carrying the horizontal trunnion bearings.
   for (const s of [-1, 1]) {
-    const top: Vec3 = [s * 1.6, PIVOT_Y, 0];
-    const frontFoot: Vec3 = [s * 0.9, 0.56, 0.78];
-    const backFoot: Vec3 = [s * 0.9, 0.56, -0.78];
-    addLatticeBeam(b, frontFoot, top, 0.2, 6);
-    addLatticeBeam(b, backFoot, top, 0.2, 6);
-    addLatticeBeam(b, frontFoot, backFoot, 0.14, 1);
-    addLatticeBeam(b, mix3(frontFoot, top, 0.46), mix3(backFoot, top, 0.46), 0.1, 1);
+    const top: Vec3 = [s * 1.3, PIVOT_Y, 0];
+    const frontFoot: Vec3 = [s * 0.7, 0.56, 0.62];
+    const backFoot: Vec3 = [s * 0.7, 0.56, -0.62];
+    addLatticeBeam(b, frontFoot, top, 0.135, 6);
+    addLatticeBeam(b, backFoot, top, 0.135, 6);
+    addLatticeBeam(b, frontFoot, backFoot, 0.095, 1);
+    addLatticeBeam(b, mix3(frontFoot, top, 0.46), mix3(backFoot, top, 0.46), 0.065, 1);
 
-    addFrustum(b, [s * 1.68, PIVOT_Y, 0], [1, 0, 0], 0.33, 0.33, 0.52, 28, 2, true);
-    addRingTube(b, [s * 1.92, PIVOT_Y, 0], [1, 0, 0], 0.16, 0.43, 0.08, 28);
+    addFrustum(b, [s * 1.38, PIVOT_Y, 0], [1, 0, 0], 0.285, 0.285, 0.44, 28, 2, true);
+    addRingTube(b, [s * 1.56, PIVOT_Y, 0], [1, 0, 0], 0.13, 0.35, 0.07, 28);
   }
 
   // Cross bracing between the two fork legs, front and rear.
-  addLatticeBeam(b, [-0.9, 0.56, 0.78], [0.9, 0.56, 0.78], 0.14, 2);
-  addLatticeBeam(b, [-0.9, 0.56, -0.78], [0.9, 0.56, -0.78], 0.14, 2);
-  addLatticeBeam(b, [-1.24, 1.42, 0], [1.24, 1.42, 0], 0.1, 2);
+  addLatticeBeam(b, [-0.7, 0.56, 0.62], [0.7, 0.56, 0.62], 0.095, 2);
+  addLatticeBeam(b, [-0.7, 0.56, -0.62], [0.7, 0.56, -0.62], 0.095, 2);
+  addLatticeBeam(b, [-1.02, 1.42, 0], [1.02, 1.42, 0], 0.068, 2);
 
   return b.build();
 }
@@ -434,17 +438,17 @@ function buildFoundation(): MeshData {
   const b = new MeshBuilder();
   const groundTop = GROUND_Y + 0.08;
 
-  addRingTube(b, [0, GROUND_Y + 0.08, 0], [0, 1, 0], 0.65, 2.45, 0.16, 40);
-  addRingTube(b, [0, GROUND_Y + 0.26, 0], [0, 1, 0], 1.25, 2.12, 0.2, 32);
+  addRingTube(b, [0, GROUND_Y + 0.08, 0], [0, 1, 0], 0.5, 1.8, 0.16, 44);
+  addRingTube(b, [0, GROUND_Y + 0.26, 0], [0, 1, 0], 0.95, 1.58, 0.2, 36);
 
   // Tapered octagonal lattice mast from ground ring to azimuth bearing.
-  const levels = 5;
+  const levels = 6;
   const columnNodes: Vec3[][] = [];
   for (let leg = 0; leg < 8; leg += 1) {
     const angle = (leg / 8) * TAU + Math.PI / 8;
-    const bottom: Vec3 = [2.0 * Math.cos(angle), groundTop, 2.0 * Math.sin(angle)];
-    const top: Vec3 = [1.22 * Math.cos(angle), -0.2, 1.22 * Math.sin(angle)];
-    addLatticeBeam(b, bottom, top, 0.16, 7);
+    const bottom: Vec3 = [1.5 * Math.cos(angle), groundTop, 1.5 * Math.sin(angle)];
+    const top: Vec3 = [0.96 * Math.cos(angle), -0.2, 0.96 * Math.sin(angle)];
+    addLatticeBeam(b, bottom, top, 0.12, 8);
     columnNodes.push(
       Array.from({ length: levels }, (_, level) =>
         mix3(bottom, top, 0.06 + (level / (levels - 1)) * 0.9),
@@ -457,54 +461,68 @@ function buildFoundation(): MeshData {
       const next = (leg + 1) % 8;
       const a = columnNodes[leg]![level]!;
       const c = columnNodes[next]![level]!;
-      addLatticeBeam(b, a, c, 0.065, 1);
+      addLatticeBeam(b, a, c, 0.042, 1);
       if (level < levels - 1) {
         const target =
           (leg + level) % 2 === 0 ? columnNodes[next]![level + 1]! : columnNodes[leg]![level + 1]!;
         const source = (leg + level) % 2 === 0 ? a : c;
-        addLatticeBeam(b, source, target, 0.055, 1);
+        addLatticeBeam(b, source, target, 0.032, 1);
       }
     }
   }
 
-  // Central core shaft and external maintenance ladder.
-  addFrustum(b, [0, -1.68, 0], [0, 1, 0], 0.62, 0.44, 2.96, 20, 6, true);
-  const railL0: Vec3 = [-0.24, groundTop, 2.14];
-  const railL1: Vec3 = [-0.24, -0.22, 1.42];
-  const railR0: Vec3 = [0.24, groundTop, 2.14];
-  const railR1: Vec3 = [0.24, -0.22, 1.42];
-  addLatticeBeam(b, railL0, railL1, 0.036, 2);
-  addLatticeBeam(b, railR0, railR1, 0.036, 2);
-  for (let r = 0; r <= 14; r += 1) {
-    const t = r / 14;
-    addLatticeBeam(b, mix3(railL0, railL1, t), mix3(railR0, railR1, t), 0.024, 1);
+  // Central core shaft and human-scale external maintenance ladder. At a
+  // ~10 m per unit scale a real cage ladder is only ~0.06 units wide with
+  // rungs every 0.03 units — deliberately hairline next to the mast.
+  addFrustum(b, [0, -1.68, 0], [0, 1, 0], 0.5, 0.36, 2.96, 20, 6, true);
+  const ladderHalf = 0.032;
+  const railL0: Vec3 = [-ladderHalf, groundTop, 1.62];
+  const railL1: Vec3 = [-ladderHalf, -0.22, 1.08];
+  const railR0: Vec3 = [ladderHalf, groundTop, 1.62];
+  const railR1: Vec3 = [ladderHalf, -0.22, 1.08];
+  addLatticeBeam(b, railL0, railL1, 0.012, 3);
+  addLatticeBeam(b, railR0, railR1, 0.012, 3);
+  const rungCount = 96;
+  for (let r = 0; r <= rungCount; r += 1) {
+    const t = r / rungCount;
+    addLatticeBeam(b, mix3(railL0, railL1, t), mix3(railR0, railR1, t), 0.007, 1);
+  }
+  // Tiny mid-height rest landings break the long climb into human-length flights.
+  for (const t of [0.32, 0.64]) {
+    const p = mix3(mix3(railL0, railL1, t), mix3(railR0, railR1, t), 0.5);
+    addBox(b, [p[0], p[1], p[2]], [0.11, 0.012, 0.17]);
+    addBox(b, [p[0], p[1] + 0.05, p[2]], [0.11, 0.008, 0.17]);
   }
 
   // Fixed pedestal platform: every piece below the trunnion stays motionless.
-  addRingTube(b, [0, -0.08, 0], [0, 1, 0], 1.05, 1.64, 0.46, 40);
-  addRingTube(b, [0, 0.13, 0], [0, 1, 0], 0.62, 1.96, 0.16, 48);
-  addFrustum(b, [0, 0.28, 0], [0, 1, 0], 0.62, 0.62, 0.28, 24, 1, true);
+  addRingTube(b, [0, -0.08, 0], [0, 1, 0], 0.82, 1.26, 0.46, 44);
+  addRingTube(b, [0, 0.13, 0], [0, 1, 0], 0.5, 1.5, 0.16, 52);
+  addFrustum(b, [0, 0.28, 0], [0, 1, 0], 0.5, 0.5, 0.28, 24, 1, true);
 
+  // Equipment shelters are caravan-sized next to the dish, so they read as
+  // small boxes on a vast deck rather than buildings competing with it.
   for (const s of [-1, 1]) {
-    addBox(b, [s * 1.28, 0.74, -1.28], [0.78, 0.92, 0.72]);
+    addBox(b, [s * 0.9, 0.37, -0.74], [0.34, 0.32, 0.3]);
   }
-  addLatticeBeam(b, [-1.15, 0.3, -0.92], [1.15, 0.3, -0.92], 0.18, 2);
-  addBox(b, [0, 0.64, -1.38], [1.1, 0.7, 0.62]);
+  addLatticeBeam(b, [-0.86, 0.26, -0.62], [0.86, 0.26, -0.62], 0.11, 2);
+  addBox(b, [0, 0.36, -0.96], [0.58, 0.3, 0.26]);
 
-  // Perimeter safety rail — thin triangulated posts and rails.
-  const posts = 16;
+  // Perimeter safety rail — hairline posts spaced at ~1.5 m intervals, with
+  // two thin rails, so the 29 m deck reads at true architectural scale.
+  const railRadius = 1.42;
+  const posts = 56;
   for (let j = 0; j < posts; j += 1) {
     const angle = (j / posts) * TAU;
     addLatticeBeam(
       b,
-      [1.88 * Math.cos(angle), 0.22, 1.88 * Math.sin(angle)],
-      [1.88 * Math.cos(angle), 0.88, 1.88 * Math.sin(angle)],
-      0.03,
+      [railRadius * Math.cos(angle), 0.21, railRadius * Math.sin(angle)],
+      [railRadius * Math.cos(angle), 0.35, railRadius * Math.sin(angle)],
+      0.012,
       1,
     );
   }
-  addRingTube(b, [0, 0.88, 0], [0, 1, 0], 1.84, 1.92, 0.035, 40);
-  addRingTube(b, [0, 0.57, 0], [0, 1, 0], 1.85, 1.91, 0.025, 40);
+  addRingTube(b, [0, 0.35, 0], [0, 1, 0], railRadius - 0.004, railRadius + 0.008, 0.012, 64);
+  addRingTube(b, [0, 0.28, 0], [0, 1, 0], railRadius - 0.003, railRadius + 0.006, 0.008, 64);
 
   return b.build();
 }

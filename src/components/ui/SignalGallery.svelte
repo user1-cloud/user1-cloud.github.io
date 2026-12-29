@@ -244,8 +244,8 @@
       Math.floor((height - gridTop - bottomReserve - 1) / cell) - (narrow ? 0 : 1),
     );
 
-    const anchorVX = window.innerWidth * STAGE_ANCHOR_X;
-    const anchorVY = window.innerHeight * 0.56;
+    const anchorVX = window.innerWidth * (window.innerWidth < 720 ? 0.5 : STAGE_ANCHOR_X);
+    const anchorVY = window.innerHeight * (window.innerWidth < 720 ? 0.57 : 0.56);
     const circle = {
       x: anchorVX - rect.left,
       y: anchorVY - rect.top,

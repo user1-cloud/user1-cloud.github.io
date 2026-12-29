@@ -421,20 +421,22 @@ export const BEACON_VIEW = {
  */
 const VIEW_SPECS: Record<'home' | 'article' | 'beacon', ViewSpec> = {
   home: {
-    camElevDeg: 9.5,
-    targetY: 1.72,
-    fitW: 0.58,
-    fitH: 0.99,
-    anchorX: 0.6,
-    anchorY: 0.66,
-    flowFitW: 0.9,
-    flowFitH: 0.64,
+    // Low, upward-looking camera: the pedestal drops out of frame while the
+    // overhanging rim looms, which is what sells the dish's true 85 m scale.
+    camElevDeg: -6,
+    targetY: 2.0,
+    fitW: 0.63,
+    fitH: 1.08,
+    anchorX: 0.625,
+    anchorY: 0.685,
+    flowFitW: 0.82,
+    flowFitH: 0.51,
     flowAnchorX: 0.5,
-    flowAnchorY: 0.45,
+    flowAnchorY: 0.57,
     depthNear: 26 - 7.6,
     depthSpan: 15.2,
-    // One full-screen composition at every viewport: phones keep the desktop framing.
-    isDesktop: () => true,
+    // Tablets and phones get a centred, uncropped composition below the hero.
+    isDesktop: (width) => width >= 720,
   },
   article: {
     camElevDeg: 30,

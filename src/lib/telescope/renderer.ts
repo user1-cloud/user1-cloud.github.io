@@ -48,8 +48,8 @@ export const ELEVATION_MAX_DEG = 58;
  * on the left and the signal cards keep the frame balanced. Shared with the
  * signal gallery so its keep-out circle tracks the dish.
  */
-export const STAGE_ANCHOR_X = 0.6;
-export const STAGE_ANCHOR_Y = 0.66;
+export const STAGE_ANCHOR_X = 0.625;
+export const STAGE_ANCHOR_Y = 0.685;
 const LINE_BUCKETS = 10;
 const POINT_BUCKETS = 8;
 const CAMERA_DISTANCE = 26;
@@ -184,8 +184,8 @@ export class TelescopeRenderer {
     focal: number;
   } {
     const camAz = -28 * DEG;
-    const camElev = 9.5 * DEG;
-    const targetY = 1.72;
+    const camElev = -6 * DEG;
+    const targetY = 2.0;
     const cosEl = Math.cos(camElev);
     const camPos = [
       CAMERA_DISTANCE * cosEl * Math.sin(camAz),
@@ -356,8 +356,8 @@ export class TelescopeRenderer {
     const centerRawX = this.refCenterX;
     const centerRawY = this.refCenterY;
     const desiredScale = Math.min(
-      (width * (desktop ? 0.58 : 0.9)) / boundsW,
-      (height * (desktop ? 0.99 : 0.64)) / boundsH,
+      (width * (desktop ? 0.63 : 0.9)) / boundsW,
+      (height * (desktop ? 1.08 : 0.64)) / boundsH,
     );
     const scale = desiredScale;
 
