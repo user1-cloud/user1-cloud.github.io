@@ -68,4 +68,12 @@
       transform: translate3d(-50%, 0, 0);
     }
   }
+
+  /* Phones: the bottom dock sits at the bottom edge, so lift the toast above it
+     (dock = 12px offset + 50px tall + 12px breathing gap). */
+  @media (max-width: 1023px) {
+    .toast {
+      bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    }
+  }
 </style>

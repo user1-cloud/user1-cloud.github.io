@@ -532,6 +532,9 @@
   /* Mobile / tablet: horizontal floating pill along the bottom edge. */
   @media (max-width: 1023px) {
     .dock {
+      /* 9 buttons + 7 group gaps + 1 rule + 2 dock gaps + padding/border + 16px margin:
+         shrink the buttons just enough that the row can never spill out of the pill. */
+      --rail-btn: clamp(26px, calc((100vw - 61px) / 9), 36px);
       top: auto;
       right: auto;
       bottom: calc(12px + env(safe-area-inset-bottom, 0px));
@@ -556,8 +559,13 @@
     }
 
     .dock :global(.tool--rail) {
-      width: 36px;
-      height: 36px;
+      width: var(--rail-btn);
+      height: var(--rail-btn);
+    }
+
+    .dock :global(.tool--rail .icon) {
+      width: min(20px, calc(var(--rail-btn) - 10px));
+      height: min(20px, calc(var(--rail-btn) - 10px));
     }
 
     .dock :global(.tool--rail[aria-current='page'])::after {
@@ -583,13 +591,14 @@
 
   @media (max-width: 380px) {
     .dock {
+      --rail-btn: clamp(26px, calc((100vw - 53px) / 9), 32px);
       gap: 4px;
       padding: 6px;
     }
 
     .dock :global(.tool--rail) {
-      width: 32px;
-      height: 32px;
+      width: var(--rail-btn);
+      height: var(--rail-btn);
     }
   }
 
