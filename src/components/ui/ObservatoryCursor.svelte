@@ -120,8 +120,29 @@
     let swallowClickUntil = 0;
     let locatorWidth = 120;
     let locatorHeight = 26;
+    let stageEl: HTMLElement | null = null;
+    let stageRect: { left: number; top: number; width: number; height: number } | null = null;
+    let stageRectDirty = true;
+    let locatorObserver: ResizeObserver | null = null;
+    let lastReticleTransform = '';
+    let lastAxisXTransform = '';
+    let lastAxisYTransform = '';
+    let lastLocatorTransform = '';
+    let lastSnapboxTransform = '';
+    let lastSnapboxSize = '';
+    let lastCoordsText = '';
+    let lastPolarText = '';
+    const trailTransforms = Array.from({ length: TRAIL_COUNT }, () => '');
 
     const trail = Array.from({ length: TRAIL_COUNT }, () => ({ x: dotX, y: dotY }));
+
+    /** Measure the locator only when its label or size changes, never per frame. */
+    function measureLocator() {
+      const w = locator.offsetWidth;
+      const h = locator.offsetHeight;
+      if (w > 0) locatorWidth = w;
+      if (h > 0) locatorHeight = h;
+    }
 
     function collectTargets(): SnapTarget[] {
       const result: SnapTarget[] = [];
@@ -187,6 +208,7 @@
       if (modeText !== currentModeText) {
         currentModeText = modeText;
         modeEl.textContent = modeText;
+        measureLocator();
       }
       const nextState = snapInfo ? snapInfo.state : 'default';
       if (nextState !== currentState) {
@@ -198,28 +220,48 @@
         lastHudUpdate = now;
         const px = Math.max(0, Math.round(rawX));
         const py = Math.max(0, Math.round(rawY));
-        coordsEl.textContent = `X ${String(px).padStart(4, '0')} · Y ${String(py).padStart(4, '0')}`;
-        const stage = document.querySelector<HTMLElement>('.stage');
-        const host = stage?.getBoundingClientRect();
-        const originX = host ? host.left + host.width * 0.5 : window.innerWidth * 0.5;
-        const originY = host ? host.top + host.height * 0.5 : window.innerHeight * 0.5;
+        const coordsText = `X ${String(px).padStart(4, '0')} · Y ${String(py).padStart(4, '0')}`;
+        if (coordsText !== lastCoordsText) {
+          lastCoordsText = coordsText;
+          coordsEl.textContent = coordsText;
+        }
+        if (!stageEl || !stageEl.isConnected) {
+          stageEl = document.querySelector<HTMLElement>('.stage');
+          stageRect = null;
+          stageRectDirty = true;
+        }
+        if (stageRectDirty || !stageRect) {
+          const host = stageEl?.getBoundingClientRect();
+          stageRect = host
+            ? { left: host.left, top: host.top, width: host.width, height: host.height }
+            : null;
+          stageRectDirty = false;
+        }
+        const originX = stageRect ? stageRect.left + stageRect.width * 0.5 : window.innerWidth * 0.5;
+        const originY = stageRect ? stageRect.top + stageRect.height * 0.5 : window.innerHeight * 0.5;
         const dx = rawX - originX;
         const dy = rawY - originY;
         const range =
           Math.hypot(dx, dy) / Math.max(320, Math.min(window.innerWidth, window.innerHeight));
         let angle = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
         if (angle < 0) angle += 360;
-        polarEl.textContent = `R ${range.toFixed(2)} · AZ ${String(angle).padStart(3, '0')}°`;
+        const polarText = `R ${range.toFixed(2)} · AZ ${String(angle).padStart(3, '0')}°`;
+        if (polarText !== lastPolarText) {
+          lastPolarText = polarText;
+          polarEl.textContent = polarText;
+        }
       }
     }
 
     function frame(now: number) {
       rafId = 0;
-      if (!active) return;
+      if (!active || !visible) return;
       const dt = Math.min(0.04, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
-      if (rectsDirty || now - lastRectRefresh > 160) {
+      const dirty = rectsDirty;
+      const refreshEvery = dirty ? 64 : 160;
+      if (now - lastRectRefresh >= refreshEvery) {
         targets = collectTargets();
         rectsDirty = false;
         lastRectRefresh = now;
@@ -266,12 +308,30 @@
         leadX = point.x;
         leadY = point.y;
         const el = trailEls[i];
-        if (el) el.style.transform = `translate3d(${point.x - 2}px, ${point.y - 2}px, 0)`;
+        if (el) {
+          const transform = `translate3d(${point.x - 2}px, ${point.y - 2}px, 0)`;
+          if (transform !== trailTransforms[i]) {
+            trailTransforms[i] = transform;
+            el.style.transform = transform;
+          }
+        }
       }
 
-      reticle.style.transform = `translate3d(${dotX}px, ${dotY}px, 0) scale(${pressed ? 0.86 : 1})`;
-      axisX.style.transform = `translate3d(0, ${dotY}px, 0)`;
-      axisY.style.transform = `translate3d(${dotX}px, 0, 0)`;
+      const reticleTransform = `translate3d(${dotX}px, ${dotY}px, 0) scale(${pressed ? 0.86 : 1})`;
+      if (reticleTransform !== lastReticleTransform) {
+        lastReticleTransform = reticleTransform;
+        reticle.style.transform = reticleTransform;
+      }
+      const axisXTransform = `translate3d(0, ${dotY}px, 0)`;
+      if (axisXTransform !== lastAxisXTransform) {
+        lastAxisXTransform = axisXTransform;
+        axisX.style.transform = axisXTransform;
+      }
+      const axisYTransform = `translate3d(${dotX}px, 0, 0)`;
+      if (axisYTransform !== lastAxisYTransform) {
+        lastAxisYTransform = axisYTransform;
+        axisY.style.transform = axisYTransform;
+      }
 
       const snapped = snapInfo !== null;
       if (snapped !== root.classList.contains('is-snapped')) {
@@ -283,18 +343,30 @@
       }
 
       if (domSnap) {
-        const liveRect = domSnap.target.el.getBoundingClientRect();
-        if (liveRect.width > 0) {
-          snapbox.style.transform = `translate3d(${liveRect.left - 6}px, ${liveRect.top - 6}px, 0)`;
-          snapbox.style.width = `${liveRect.width + 12}px`;
-          snapbox.style.height = `${liveRect.height + 12}px`;
+        // Reuse the rect collected for snap detection; reading a live DOMRect
+        // every frame would force a synchronous layout after the HUD updates.
+        const r = domSnap.target.rect;
+        if (r.width > 0) {
+          const sx = r.left - 6;
+          const sy = r.top - 6;
+          const sw = r.width + 12;
+          const sh = r.height + 12;
+          const transform = `translate3d(${sx}px, ${sy}px, 0)`;
+          if (transform !== lastSnapboxTransform) {
+            lastSnapboxTransform = transform;
+            snapbox.style.transform = transform;
+          }
+          const size = `${sw}px|${sh}px`;
+          if (size !== lastSnapboxSize) {
+            lastSnapboxSize = size;
+            snapbox.style.width = `${sw}px`;
+            snapbox.style.height = `${sh}px`;
+          }
         }
       }
 
-      const locW = locator.offsetWidth || locatorWidth;
-      const locH = locator.offsetHeight || locatorHeight;
-      locatorWidth = locW;
-      locatorHeight = locH;
+      const locW = locatorWidth || 120;
+      const locH = locatorHeight || 26;
       let lx = dotX + 22;
       let ly = dotY + 20;
       if (lx + locW > window.innerWidth - 10) lx = dotX - locW - 22;
@@ -314,14 +386,18 @@
       }
       lx = Math.min(Math.max(lx, 12), Math.max(12, window.innerWidth - locW - 12));
       ly = Math.min(Math.max(ly, 12), Math.max(12, window.innerHeight - locH - 12));
-      locator.style.transform = `translate3d(${lx}px, ${ly}px, 0)`;
+      const locatorTransform = `translate3d(${lx}px, ${ly}px, 0)`;
+      if (locatorTransform !== lastLocatorTransform) {
+        lastLocatorTransform = locatorTransform;
+        locator.style.transform = locatorTransform;
+      }
 
       updateHud(now, snapInfo);
-      rafId = requestAnimationFrame(frame);
+      if (active && visible) rafId = requestAnimationFrame(frame);
     }
 
     function wake() {
-      if (!active || rafId) return;
+      if (!active || rafId || !visible) return;
       lastTime = performance.now();
       rafId = requestAnimationFrame(frame);
     }
@@ -352,6 +428,10 @@
       beaconSnap = null;
       root.classList.remove('is-visible', 'is-snapped', 'is-magnetic');
       currentSnap = null;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
     }
 
     function onBeaconSnap(event: Event) {
@@ -403,6 +483,12 @@
 
     function markDirty() {
       rectsDirty = true;
+      stageRectDirty = true;
+    }
+
+    function onResize() {
+      markDirty();
+      measureLocator();
     }
 
     const onMediaChange = () => setup();
@@ -418,10 +504,15 @@
       beaconSnap = null;
       rectsDirty = true;
       lastRectRefresh = 0;
+      stageEl = null;
+      stageRect = null;
+      stageRectDirty = true;
     };
 
-    const mutationObserver = new MutationObserver(() => {
-      rectsDirty = true;
+    const mutationObserver = new MutationObserver((records) => {
+      // Ignore the cursor's own class/style writes; otherwise every frame marks
+      // the target rects dirty and defeats the throttled collectTargets().
+      if (records.some((record) => !root.contains(record.target))) rectsDirty = true;
     });
 
     function setup() {
@@ -437,11 +528,16 @@
       if (active) {
         rectsDirty = true;
         targets = collectTargets();
+        if (typeof ResizeObserver !== 'undefined') {
+          locatorObserver = new ResizeObserver(() => measureLocator());
+          locatorObserver.observe(locator);
+        }
+        measureLocator();
         mutationObserver.observe(document.body, {
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ['class', 'style', 'open', 'aria-expanded'],
+          attributeFilter: ['class', 'open', 'aria-expanded'],
         });
         document.addEventListener('astro:after-swap', onPageSync);
         document.addEventListener('astro:page-load', onPageSync);
@@ -452,12 +548,14 @@
         window.addEventListener('pointerdown', onPointerDownCapture, true);
         window.addEventListener('click', onClickCapture, true);
         window.addEventListener('blur', hide);
-        window.addEventListener('resize', markDirty, { passive: true });
+        window.addEventListener('resize', onResize, { passive: true });
         window.addEventListener('scroll', markDirty, { passive: true });
         document.addEventListener('mouseleave', hide);
         wake();
       } else {
         mutationObserver.disconnect();
+        locatorObserver?.disconnect();
+        locatorObserver = null;
         document.removeEventListener('astro:after-swap', onPageSync);
         document.removeEventListener('astro:page-load', onPageSync);
         window.removeEventListener('pointermove', onPointerMove);
@@ -467,7 +565,7 @@
         window.removeEventListener('pointerdown', onPointerDownCapture, true);
         window.removeEventListener('click', onClickCapture, true);
         window.removeEventListener('blur', hide);
-        window.removeEventListener('resize', markDirty);
+        window.removeEventListener('resize', onResize);
         window.removeEventListener('scroll', markDirty);
         document.removeEventListener('mouseleave', hide);
         hide();
@@ -486,6 +584,8 @@
       media.removeEventListener('change', onMediaChange);
       if (rafId) cancelAnimationFrame(rafId);
       mutationObserver.disconnect();
+      locatorObserver?.disconnect();
+      locatorObserver = null;
       document.documentElement.classList.remove('has-observatory-cursor');
       document.removeEventListener('astro:after-swap', onPageSync);
       document.removeEventListener('astro:page-load', onPageSync);
@@ -496,7 +596,7 @@
       window.removeEventListener('pointerdown', onPointerDownCapture, true);
       window.removeEventListener('click', onClickCapture, true);
       window.removeEventListener('blur', hide);
-      window.removeEventListener('resize', markDirty);
+      window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', markDirty);
       document.removeEventListener('mouseleave', hide);
     };

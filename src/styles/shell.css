@@ -154,6 +154,7 @@ html.js:not(.anim-fallback) .page-head .channels li:nth-child(3) {
   transform: translateX(-130%);
   opacity: 0;
   transition: transform 420ms var(--ease-out-quart);
+  will-change: transform, opacity;
 }
 
 @media (hover: hover) and (pointer: fine) {

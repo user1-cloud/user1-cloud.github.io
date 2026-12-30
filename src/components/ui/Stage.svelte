@@ -360,11 +360,18 @@
     // gradually once the loading animation has finished (see tick()).
     let modelSpinGateReleased = !noiseBootPending;
     let modelSpinElapsed = modelSpinGateReleased ? MODEL_SPIN_RAMP_MS : 0;
+    let idlePrefetchTimer = 0;
     const onBootDone = () => {
       if (!document.documentElement.classList.contains('is-booting')) {
         noiseBootPending = false;
         modelSpinGateReleased = true;
         if (pageKind !== 'beacon' && !noiseHiddenForBeacon) noise.setPresence(1);
+        if (pageKind === 'home') {
+          // Warm the record-page recorder after the hero entrance has settled so
+          // the first hover on 「进入」 doesn't pay the mesh upload mid-pointer.
+          window.clearTimeout(idlePrefetchTimer);
+          idlePrefetchTimer = window.setTimeout(() => prefetchPath('/articles/'), 1100);
+        }
       }
     };
     window.addEventListener('observatory:boot-done', onBootDone);
@@ -629,8 +636,18 @@
       }
     };
 
+    /** Host box cached on resize; pointermove must never force a layout read. */
+    let cachedHostRect: { left: number; top: number; width: number; height: number } | null = null;
+    const readHostRect = () => {
+      if (cachedHostRect) return cachedHostRect;
+      const rect = host.getBoundingClientRect();
+      cachedHostRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+      return cachedHostRect;
+    };
+
     const updateSize = () => {
       const rect = host.getBoundingClientRect();
+      cachedHostRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
       if (rect.width < 2 || rect.height < 2) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       renderer.resize(rect.width, rect.height, dpr);
@@ -1271,7 +1288,7 @@
         repelPointerInside = false;
         return;
       }
-      const rect = host.getBoundingClientRect();
+      const rect = cachedHostRect ?? readHostRect();
       repelPointerX = event.clientX - rect.left;
       repelPointerY = event.clientY - rect.top;
       repelPointerInside = true;
@@ -1304,7 +1321,6 @@
         return;
       }
       if (pageKind === 'home') {
-        const rect = host.getBoundingClientRect();
         if (rect.height < 2) return;
         const ny = clamp((event.clientY - rect.top) / rect.height, 0, 1);
         homeElevationTarget =
@@ -1750,6 +1766,7 @@
 
     return () => {
       configSeq += 1;
+      window.clearTimeout(idlePrefetchTimer);
       window.removeEventListener('observatory:boot-done', onBootDone);
       if (
         (window as unknown as { __observatoryStage?: typeof stageHandle }).__observatoryStage ===

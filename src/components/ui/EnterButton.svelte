@@ -95,11 +95,9 @@
       cursor: pointer;
     }
 
-    .pill:not([aria-disabled='true']):hover .pill__sheen {
-      transform: translateX(60%);
-      transition: transform 420ms var(--ease-out-quart);
-      animation: none;
-    }
+    /* Hover sheen is owned by the shared .pill-btn::after layer in shell.css;
+       keeping a second sliding gradient here doubled the paint work and
+       caused a 160–240 ms frame when the pointer first crossed the button. */
   }
 
   .pill:not([aria-disabled='true']):active {
