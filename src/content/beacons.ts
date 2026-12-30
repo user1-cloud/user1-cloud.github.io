@@ -44,7 +44,7 @@ export const BEACONS: readonly BeaconEntry[] = [
     nameEn: "s3loy's blog",
     introZh: 's3loy 的个人博客，从旧站友链里留下的一处站外坐标。',
     introEn: "s3loy's personal blog — an off-site coordinate carried over from the old blogroll.",
-    href: 'https://blog.s3loy.tech/',
+    href: 'https://blog.s3loy.top/',
     labelSide: 1,
   },
 ];
