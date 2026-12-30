@@ -48,7 +48,6 @@ export const zh = {
   'archive.timelineAria': '按时间顺序排列的全部记录',
   'archive.emptyBefore': '归档里还没有记录。往 ',
   'archive.emptyAfter': ' 里放一份 Markdown 就会出现。',
-  'archive.viewLabel': '时间线视图',
 
   /* — 记录索引（归档 · 多维筛选） — */
   'index.metaTitle': '记录索引 · 静态空洞的观测站',
@@ -60,7 +59,6 @@ export const zh = {
   'index.statTags': '标签',
   'index.toArchive': '按时间归档',
   'index.toIndex': '记录索引',
-  'index.viewLabel': '筛选视图',
   'index.navLabel': '选择记录的排序方式',
   'index.navCaption': '排序',
   'index.sortLatest': '最新发布',
@@ -149,9 +147,6 @@ export const zh = {
   'hero.display': 'OBSERVATORY',
   'hero.subtitle': '静态空洞的观测站',
   'hero.enter': '进入',
-  'hero.coords.lat': '纬度',
-  'hero.coords.lon': '经度',
-  'hero.coords.elev': '海拔',
 
   /* — 首页三维线框望远镜 — */
   'model.badge': 'RT-65 · 三角面线框阵列',

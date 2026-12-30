@@ -162,18 +162,52 @@ const pageClass = pageClassOf(stage);
            In-site soft navigations keep the document, so they never show it. */
         if (!window.__observatoryBootInline) {
           window.__observatoryBootInline = true;
+          var bootShownAt = Date.now();
           d.classList.add('is-booting');
-          window.setTimeout(function () {
-            if (d.classList.contains('is-booting')) {
-              d.classList.remove('is-booting', 'is-exiting', 'is-boot-revealing');
-              d.classList.add('is-booted');
-              /* Tell the boot controller (if mounted) to release its input lock,
-                 so a click right after the fallback reveal is never swallowed. */
-              try {
-                window.dispatchEvent(new CustomEvent('observatory:boot-fallback'));
-              } catch (e) {}
+          /* Last-resort reveal when the island scripts never arrive at all
+             (404 / blocked / unsupported browser). On a slow network the JS is
+             merely late, so this inline timer must NOT pre-empt the loader:
+             - once the boot controller has mounted (window.__observatoryBoot)
+               it owns the timeout and exit choreography → just re-check;
+             - while the controller is absent but the document is still loading
+               resources (deferred module scripts hold `load`), keep waiting;
+             - after `load`, give islands a short hydration grace period too.
+             Only the hard ceiling force-reveals no matter what. */
+          var BOOT_FALLBACK_MS = 12000;
+          var BOOT_POST_LOAD_GRACE_MS = 5000;
+          var BOOT_FALLBACK_HARD_MS = 60000;
+          var bootCompleteAt = 0;
+          function bootFallback() {
+            if (!d.classList.contains('is-booting')) return;
+            var now = Date.now();
+            var elapsed = now - bootShownAt;
+            var ctrl = window.__observatoryBoot;
+            if (elapsed < BOOT_FALLBACK_HARD_MS) {
+              if (ctrl && ctrl.phase !== 'done') {
+                window.setTimeout(bootFallback, 1000);
+                return;
+              }
+              if (!ctrl) {
+                if (document.readyState !== 'complete') {
+                  window.setTimeout(bootFallback, 1000);
+                  return;
+                }
+                if (!bootCompleteAt) bootCompleteAt = now;
+                if (now - bootCompleteAt < BOOT_POST_LOAD_GRACE_MS) {
+                  window.setTimeout(bootFallback, 1000);
+                  return;
+                }
+              }
             }
-          }, 3600);
+            d.classList.remove('is-booting', 'is-exiting', 'is-boot-revealing');
+            d.classList.add('is-booted');
+            /* Tell the boot controller (if mounted) to release its input lock,
+               so a click right after the fallback reveal is never swallowed. */
+            try {
+              window.dispatchEvent(new CustomEvent('observatory:boot-fallback'));
+            } catch (e) {}
+          }
+          window.setTimeout(bootFallback, BOOT_FALLBACK_MS);
         }
 
         /* `anim-fallback` turns off every entrance "hidden" state:
@@ -218,7 +252,10 @@ const pageClass = pageClassOf(stage);
     <slot />
 
     <SideRail client:load transition:persist="site-rail" />
-    {nav && <SignalNav client:idle {...nav} />}
+    {/* Right rail persists across non-home pages: kept mounted on soft
+        navigation, its props update in place (Svelte renderer setProps) and the
+        component animates content changes itself (quick fade out -> fade in). */}
+    {nav && <SignalNav client:idle transition:persist="site-nav" {...nav} />}
     <ObservatoryCursor client:load transition:persist="site-cursor" />
     <StatusRegion client:idle transition:persist="site-status" />
 

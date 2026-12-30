@@ -49,11 +49,21 @@ declare global {
 }
 
 const MIN_SHOW_MS = 800;
-const MAX_WAIT_MS = 3000;
+/**
+ * Hard upper bound once the controller has mounted. Generous enough that a
+ * throttled connection can finish downloading the Stage chunk and paint its
+ * first frame (the JS-free placeholder keeps the ∞ visible meanwhile), while
+ * still guaranteeing the page is never trapped behind the loader.
+ */
+const MAX_WAIT_MS = 8000;
 /** Upper bound the logic layer waits for the visual exit choreography. */
 const EXIT_BUDGET_MS = 2000;
 const EXIT_BUDGET_REDUCED_MS = 30;
-/** Hard in-page fallback (inline head script uses a slightly larger 3600 ms). */
+/**
+ * Hard in-page fallback lives in the inline head script: starts checking at
+ * 12 s and never pre-empts a live controller / still-loading document / the
+ * post-load hydration grace; 60 s absolute ceiling — see BaseLayout.astro.
+ */
 const BREATH_CAP = 0.92;
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -183,11 +193,12 @@ export function initBoot(): BootController {
   }
 
   /**
-   * The inline head script force-reveals the page after 3.6 s (`is-booted`) as
-   * a last resort when the boot controller has not finished (e.g. very slow
-   * hydration on a throttled CPU). Once that fallback fires the page LOOKS
-   * interactive, so the controller must stop too — otherwise its input blocker
-   * stays armed and clicks are silently swallowed while the loader is hidden.
+   * The inline head script force-reveals the page (`is-booted`) as a last
+   * resort when the island scripts never arrive (and, with its 30 s ceiling,
+   * if a mounted controller somehow never finishes). Once that fallback fires
+   * the page LOOKS interactive, so the controller must stop too — otherwise
+   * its input blocker stays armed and clicks are silently swallowed while the
+   * loader is hidden.
    */
   function onInlineFallback() {
     if (phase === 'done') return;

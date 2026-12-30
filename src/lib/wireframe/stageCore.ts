@@ -180,6 +180,19 @@ const ELEVATION_MAX_DEG = 58;
 const ELEVATION_MID_DEG = (ELEVATION_MIN_DEG + ELEVATION_MAX_DEG) * 0.5;
 
 export const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+/**
+ * Wireframe stroke weight follows the composition scale: 1× on the desktop
+ * reference viewport (short side ≥800 CSS px, chosen below the reference
+ * laptop's real browser viewport so desktop output stays untouched), thinner
+ * on smaller viewports so lines keep the same weight relative to the projected
+ * model instead of crowding a phone-sized canvas.
+ */
+export const STROKE_REF_SHORT_SIDE = 800;
+export const STROKE_MIN_SCALE = 0.45;
+export function computeStrokeScale(width: number, height: number): number {
+  return clamp(Math.min(width, height) / STROKE_REF_SHORT_SIDE, STROKE_MIN_SCALE, 1);
+}
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 export function smoothstep(a: number, b: number, v: number): number {
@@ -850,6 +863,8 @@ export abstract class StageRendererCore {
   protected width = 1;
   protected height = 1;
   protected dpr = 1;
+  /** Viewport-derived stroke weight multiplier (1 on the desktop reference). */
+  protected strokeScale = 1;
 
   protected constructor(telescope: RadioTelescopeModel, palette: TelescopePalette) {
     this.telescope = telescope;
@@ -1023,6 +1038,7 @@ export abstract class StageRendererCore {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.dpr = dpr;
+    this.strokeScale = computeStrokeScale(this.width, this.height);
     const snap = this.snapshotSource;
     if (snap) {
       // Keep the frozen source aligned with the new viewport proportions.

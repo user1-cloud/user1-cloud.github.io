@@ -279,9 +279,22 @@
       r: Math.min(width, window.innerHeight) * 0.29,
     };
 
+    // Keep the field clear of the floating rail using the dock's real box:
+    // it is fixed and vertically centred, and its height (~405px) outgrows
+    // any hand-tuned strip on short viewports. Fall back to the worst-case
+    // geometry (16+52px wide, 420px tall around the midpoint) when the dock
+    // is not in the DOM yet.
+    const dockRect = docked ? null : document.getElementById('rail')?.getBoundingClientRect() ?? null;
     const navigateDock: Rect = docked
       ? { x: 0, y: height - 84, w: width, h: 84 }
-      : { x: 0, y: Math.max(0, height * 0.5 - 176), w: 96, h: 352 };
+      : dockRect && dockRect.width > 0 && dockRect.height > 0
+        ? {
+            x: dockRect.left - rect.left,
+            y: dockRect.top - rect.top,
+            w: dockRect.width,
+            h: dockRect.height,
+          }
+        : { x: 0, y: Math.max(0, height * 0.5 - 210), w: 96, h: 420 };
     const quickTrigger: Rect = narrow
       ? { x: width - 68, y: 0, w: 68, h: 64 }
       : { x: width - 84, y: 0, w: 84, h: 76 };

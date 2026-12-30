@@ -103,7 +103,6 @@ const timelineRows = articles.map((article, row) => {
 
       {articles.length > 0 ? (
         <div class="viewbar">
-          <span class="eyebrow viewbar__label" data-i18n="archive.viewLabel">时间线视图</span>
           <a class="pill-btn viewbar__switch" href="/articles/archive/index/">
             <span class="eyebrow" data-i18n="index.toIndex">记录索引</span>
             <span class="viewbar__icon" aria-hidden="true"><Icon name="arrow-right" size={12} stroke={1.7} /></span>
@@ -206,10 +205,6 @@ const timelineRows = articles.map((article, row) => {
     align-items: center;
     gap: 12px;
     margin-top: var(--space-6);
-  }
-
-  .viewbar__label {
-    color: var(--color-muted);
   }
 
   .viewbar__switch {

@@ -1,14 +1,6 @@
 <script lang="ts">
-  import { SITE_COORDS } from '@/content/demo';
-  import { t, type MessageKey } from '@/i18n';
-  import CounterRoll from './CounterRoll.svelte';
+  import { t } from '@/i18n';
   import EnterButton from './EnterButton.svelte';
-
-  const COORD_KEYS: Record<string, MessageKey> = {
-    lat: 'hero.coords.lat',
-    lon: 'hero.coords.lon',
-    elev: 'hero.coords.elev',
-  };
 </script>
 
 <div class="hero">
@@ -18,15 +10,6 @@
     </span>
     <span class="hero__sub">{t('hero.subtitle')}</span>
   </h1>
-
-  <ul class="hero__coords">
-    {#each SITE_COORDS as coord, index (coord.id)}
-      <li class="hero__coord" style="--i: {index}">
-        <span class="hero__coord-label eyebrow">{t(COORD_KEYS[coord.id] ?? 'hero.coords.lat')}</span>
-        <span class="hero__coord-value num"><CounterRoll value={coord.value} /></span>
-      </li>
-    {/each}
-  </ul>
 
   <div class="hero__cta">
     <EnterButton label={t('hero.enter')} href="/articles/" />
@@ -84,37 +67,13 @@
     color: var(--color-ink-2);
   }
 
-  .hero__coords {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3) var(--space-7);
-    margin-top: var(--space-8);
-  }
-
-  .hero__coord {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-  }
-
-  .hero__coord-label {
-    color: var(--color-muted);
-  }
-
-  .hero__coord-value {
-    font-size: var(--fs-label);
-    font-weight: 600;
-    color: var(--color-muted);
-  }
-
   .hero__cta {
-    margin-top: var(--space-6);
+    margin-top: var(--space-7);
   }
 
   /* — first-screen timeline (ux C.1) — */
   :global(html.js:not(.anim-fallback)) .hero__display,
   :global(html.js:not(.anim-fallback)) .hero__sub,
-  :global(html.js:not(.anim-fallback)) .hero__coord,
   :global(html.js:not(.anim-fallback)) .hero__cta {
     opacity: 0;
   }
@@ -125,11 +84,6 @@
 
   :global(html.js:not(.anim-fallback)) .hero__sub {
     animation: fade-rise 520ms var(--ease-out-expo) 440ms both;
-  }
-
-  :global(html.js:not(.anim-fallback)) .hero__coord {
-    animation: fade-rise 480ms var(--ease-out-expo) both;
-    animation-delay: calc(560ms + var(--i, 0) * 60ms);
   }
 
   :global(html.js:not(.anim-fallback)) .hero__cta {
@@ -167,11 +121,6 @@
   @media (max-width: 639px) {
     .hero {
       padding: var(--space-9) var(--main-pad) var(--space-6);
-    }
-
-    .hero__coords {
-      gap: var(--space-2) var(--space-5);
-      margin-top: var(--space-6);
     }
   }
 </style>

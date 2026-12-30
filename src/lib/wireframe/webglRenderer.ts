@@ -1616,8 +1616,8 @@ export class WebGLStageRenderer extends StageRendererCore {
     const dark = this.palette.isDark;
     if (uu.uAlphaFar) gl.uniform1f(uu.uAlphaFar, dark ? 0.075 : 0.06);
     if (uu.uAlphaNear) gl.uniform1f(uu.uAlphaNear, dark ? 0.56 : 0.62);
-    if (uu.uWidthFar) gl.uniform1f(uu.uWidthFar, 0.62);
-    if (uu.uWidthNear) gl.uniform1f(uu.uWidthNear, 0.66);
+    if (uu.uWidthFar) gl.uniform1f(uu.uWidthFar, 0.62 * this.strokeScale);
+    if (uu.uWidthNear) gl.uniform1f(uu.uWidthNear, 0.66 * this.strokeScale);
     if (uu.uLayerAlpha) gl.uniform1f(uu.uLayerAlpha, alpha);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, entry.count);
   }
@@ -1637,7 +1637,7 @@ export class WebGLStageRenderer extends StageRendererCore {
     if (uu.uDepthNear) gl.uniform1f(uu.uDepthNear, depthNear);
     if (uu.uDepthSpan) gl.uniform1f(uu.uDepthSpan, depthSpan);
     if (uu.uMode) gl.uniform1f(uu.uMode, 0);
-    if (uu.uDotScale) gl.uniform1f(uu.uDotScale, this.dpr > 1.5 ? 0.92 : 1);
+    if (uu.uDotScale) gl.uniform1f(uu.uDotScale, this.dotScale());
     if (uu.uIsDark) gl.uniform1f(uu.uIsDark, this.palette.isDark ? 1 : 0);
     if (uu.uDustAlpha) gl.uniform1f(uu.uDustAlpha, 0);
     if (uu.uDustSize) gl.uniform1f(uu.uDustSize, 1.7);
@@ -1663,7 +1663,7 @@ export class WebGLStageRenderer extends StageRendererCore {
     if (uu.uDepthNear) gl.uniform1f(uu.uDepthNear, 0);
     if (uu.uDepthSpan) gl.uniform1f(uu.uDepthSpan, 1);
     if (uu.uMode) gl.uniform1f(uu.uMode, 1);
-    if (uu.uDotScale) gl.uniform1f(uu.uDotScale, this.dpr > 1.5 ? 0.92 : 1);
+    if (uu.uDotScale) gl.uniform1f(uu.uDotScale, this.dotScale());
     if (uu.uIsDark) gl.uniform1f(uu.uIsDark, this.palette.isDark ? 1 : 0);
     if (uu.uDustAlpha) gl.uniform1f(uu.uDustAlpha, 0.55 * transit);
     if (uu.uDustSize) gl.uniform1f(uu.uDustSize, 1.7);
@@ -1817,6 +1817,11 @@ export class WebGLStageRenderer extends StageRendererCore {
     );
   }
 
+  /** Vertex dot size: follows the stroke weight and keeps the high-DPR trim. */
+  private dotScale(): number {
+    return this.strokeScale * (this.dpr > 1.5 ? 0.92 : 1);
+  }
+
   protected override paintEdges(
     edges: Uint32Array,
     alpha: number,
@@ -1899,8 +1904,8 @@ export class WebGLStageRenderer extends StageRendererCore {
     gl.uniform1f(uni.uNearExp, style.nearExp);
     gl.uniform1f(uni.uAlphaFar, style.alphaFar);
     gl.uniform1f(uni.uAlphaNear, style.alphaNear);
-    gl.uniform1f(uni.uWidthFar, style.widthFar);
-    gl.uniform1f(uni.uWidthNear, style.widthNear);
+    gl.uniform1f(uni.uWidthFar, style.widthFar * this.strokeScale);
+    gl.uniform1f(uni.uWidthNear, style.widthNear * this.strokeScale);
     gl.uniform1f(uni.uLayerAlpha, style.layerAlpha);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
   }
@@ -2012,7 +2017,7 @@ export class WebGLStageRenderer extends StageRendererCore {
     gl.uniform1f(uni.uDepthNear, style.depthNear);
     gl.uniform1f(uni.uDepthSpan, style.depthSpan);
     gl.uniform1f(uni.uMode, style.mode);
-    gl.uniform1f(uni.uDotScale, this.dpr > 1.5 ? 0.92 : 1);
+    gl.uniform1f(uni.uDotScale, this.dotScale());
     gl.uniform1f(uni.uIsDark, this.palette.isDark ? 1 : 0);
     gl.uniform1f(uni.uDustAlpha, style.dustAlpha);
     gl.uniform1f(uni.uDustSize, style.dustSize);

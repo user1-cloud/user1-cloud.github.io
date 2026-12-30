@@ -25,6 +25,95 @@
 
   const TRAIL_COUNT = 6;
   const SNAP_ZONE = 26;
+
+  // ── Flight kinematics ─────────────────────────────────────────────────────
+  // The locator box's journey between two controls is generated from three
+  // motor-control models instead of hand-tuned curves:
+  //   · duration      — Fitts's law: MT = a + b·log2(2D/W + 1)
+  //   · speed profile — minimum-jerk: s(t) = 10t³ − 15t⁴ + 6t⁵
+  //   · path shape    — 2/3 power law: curvature κ ∝ v⁻³ (regularised at the
+  //                     zero-speed ends by a small speed floor)
+  const FLIGHT_FITTS_A = 0.13; // s — intercept
+  const FLIGHT_FITTS_B = 0.11; // s per bit — Fitts slope
+  const FLIGHT_MIN_MS = 240;
+  const FLIGHT_MAX_MS = 680;
+  const FLIGHT_CHASE_MIN_MS = 170;
+  const FLIGHT_CHASE_MAX_MS = 620;
+  const FLIGHT_TURN = 1.5; // rad — total heading change of the 2/3-law arc
+  const FLIGHT_SPEED_FLOOR = 0.3; // regulariser for κ ∝ v⁻³ near v → 0
+  const FLIGHT_SAMPLES = 48;
+
+  interface LawArcSample {
+    along: number;
+    lateral: number;
+  }
+
+  /**
+   * Pre-integrate the 2/3-power-law path for a standstill-to-standstill transit.
+   * Traversal follows the minimum-jerk speed profile f(t); heading turns at a
+   * rate proportional to f·(f+floor)⁻³, i.e. κ ∝ v⁻³, swept through `turn`
+   * radians over the flight. The result is expressed in a chord-relative frame:
+   * `along` runs 0→1 from start to end centre, `lateral` is the sideways bulge
+   * as a fraction of the travel distance (positive = left of travel direction,
+   * which reads as "upward" for rightward motion on screen). Samples are indexed
+   * by time fraction, so the minimum-jerk ease is already baked in.
+   */
+  function buildLawArc(turn: number, floor: number, samples: number): LawArcSample[] {
+    const speed = (t: number) => 30 * t * t * (1 - t) * (1 - t); // ∫₀¹ speed dt = 1
+    const turnRate = (t: number) => {
+      const v = speed(t);
+      return v / Math.pow(v + floor, 3); // dθ/dt ∝ v·κ with κ = C/(v + floor)³
+    };
+    const sub = 16;
+    const steps = samples * sub;
+    let weightSum = 0;
+    for (let i = 0; i < steps; i += 1) weightSum += turnRate((i + 0.5) / steps);
+
+    let thetaAcc = 0;
+    let heading = 0;
+    let x = 0;
+    let y = 0;
+    let prev = 0;
+    const raw: { x: number; y: number }[] = [{ x: 0, y: 0 }];
+    for (let s = 1; s <= samples; s += 1) {
+      const t = s / samples;
+      for (let k = 0; k < sub; k += 1) {
+        const tm = prev + ((t - prev) * (k + 0.5)) / sub;
+        const dt = (t - prev) / sub;
+        thetaAcc += turnRate(tm) * dt;
+        heading = (turn * thetaAcc) / weightSum;
+        x += Math.cos(heading) * speed(tm) * dt;
+        y += Math.sin(heading) * speed(tm) * dt;
+      }
+      raw.push({ x, y });
+      prev = t;
+    }
+
+    const chordSq = x * x + y * y;
+    const mid = raw[Math.floor(samples * 0.5)]!;
+    const midCross = (x * mid.y - y * mid.x) / chordSq;
+    const flip = midCross < 0 ? -1 : 1; // orient the bulge to the left of travel
+    return raw.map((p) => ({
+      along: (p.x * x + p.y * y) / chordSq,
+      lateral: (flip * (x * p.y - y * p.x)) / chordSq,
+    }));
+  }
+
+  const LAW_ARC = buildLawArc(FLIGHT_TURN, FLIGHT_SPEED_FLOOR, FLIGHT_SAMPLES);
+
+  function lawArcAt(u: number): LawArcSample {
+    const clamped = Math.min(1, Math.max(0, u));
+    const f = clamped * FLIGHT_SAMPLES;
+    const i = Math.min(FLIGHT_SAMPLES - 1, Math.floor(f));
+    const a = LAW_ARC[i]!;
+    const b = LAW_ARC[i + 1]!;
+    const k = f - i;
+    return {
+      along: a.along + (b.along - a.along) * k,
+      lateral: a.lateral + (b.lateral - a.lateral) * k,
+    };
+  }
+
   const TARGET_SELECTOR =
     'a[href], button:not([disabled]), [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="switch"], [data-cursor]';
 
@@ -130,9 +219,308 @@
     let lastLocatorTransform = '';
     let lastSnapboxTransform = '';
     let lastSnapboxSize = '';
+    let lastSnapboxOpacity = '';
     let lastCoordsText = '';
     let lastPolarText = '';
     const trailTransforms = Array.from({ length: TRAIL_COUNT }, () => '');
+
+    // ── Locator box choreography ────────────────────────────────────────────
+    // The rounded "locator" box is driven entirely from JS instead of CSS
+    // toggles: it arcs along a curve when the magnet moves to another control,
+    // restores full color quickly on arrival, lingers then fades after the
+    // pointer leaves, and keeps gliding along its curve while fading if the
+    // pointer escapes mid-flight.
+    const BOX_HOLD_MS = 260;
+    const BOX_FADE_MS = 620;
+    const BOX_RESTORE_RATE = 26; // 1/s exponential recovery toward full opacity
+    const boxReduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    interface BoxFrame {
+      cx: number;
+      cy: number;
+      w: number;
+      h: number;
+    }
+
+    let box: BoxFrame = { cx: 0, cy: 0, w: 0, h: 0 };
+    let boxReady = false;
+    let boxOpacity = 0;
+    let boxPhase: 'rest' | 'hold' | 'fade' = 'rest';
+    let boxHoldUntil = 0;
+    let boxFadeStart = 0;
+    let boxFadeFrom = 0;
+    let boxActiveTarget: HTMLElement | null = null;
+    interface FlightSample {
+      cx: number;
+      cy: number;
+      vx: number; // px per ms
+      vy: number;
+    }
+
+    interface Flight {
+      from: BoxFrame;
+      to: BoxFrame;
+      start: number;
+      duration: number;
+      /** Box-centre position (and velocity) at time fraction p ∈ [0, 1]. */
+      sample(p: number): FlightSample;
+    }
+
+    let boxFlight: Flight | null = null;
+
+    function rectToBox(r: DOMRect): BoxFrame {
+      return {
+        cx: r.left - 6 + (r.width + 12) * 0.5,
+        cy: r.top - 6 + (r.height + 12) * 0.5,
+        w: r.width + 12,
+        h: r.height + 12,
+      };
+    }
+
+    function fittsDuration(dist: number, width: number, min: number, max: number): number {
+      const index = Math.log2((2 * dist) / Math.max(16, width) + 1);
+      return Math.min(max, Math.max(min, (FLIGHT_FITTS_A + FLIGHT_FITTS_B * index) * 1000));
+    }
+
+    /** Rest-to-rest transit along the 2/3-power-law arc (fresh acquisition). */
+    function makeArcFlight(
+      from: BoxFrame,
+      to: BoxFrame,
+      dist: number,
+      start: number,
+      duration: number,
+    ): Flight {
+      const dx = to.cx - from.cx;
+      const dy = to.cy - from.cy;
+      const ux = dist > 0.001 ? dx / dist : 1;
+      const uy = dist > 0.001 ? dy / dist : 0;
+      const nx = uy;
+      const ny = -ux;
+      const posAt = (p: number) => {
+        const arc = lawArcAt(p);
+        const along = arc.along * dist;
+        const lateral = arc.lateral * dist;
+        return {
+          cx: from.cx + ux * along + nx * lateral,
+          cy: from.cy + uy * along + ny * lateral,
+        };
+      };
+      return {
+        from,
+        to,
+        start,
+        duration,
+        sample(p: number) {
+          const c = Math.min(1, Math.max(0, p));
+          const here = posAt(c);
+          if (duration <= 1) return { ...here, vx: 0, vy: 0 };
+          const h = 0.004;
+          const p0 = Math.max(0, c - h);
+          const p1 = Math.min(1, c + h);
+          const a = posAt(p0);
+          const b = posAt(p1);
+          const dtMs = (p1 - p0) * duration;
+          return {
+            ...here,
+            vx: dtMs > 0 ? (b.cx - a.cx) / dtMs : 0,
+            vy: dtMs > 0 ? (b.cy - a.cy) / dtMs : 0,
+          };
+        },
+      };
+    }
+
+    /**
+     * Corrective submovement for retargeting mid-flight: a per-axis quintic
+     * minimum-jerk polynomial with the inherited velocity as the start
+     * condition (and zero end velocity / acceleration). Position and velocity
+     * are continuous across retargets, so the box keeps its momentum and bends
+     * toward the new control instead of stopping and restarting.
+     */
+    function makeChaseFlight(
+      from: BoxFrame,
+      to: BoxFrame,
+      vx: number,
+      vy: number,
+      start: number,
+      duration: number,
+    ): Flight {
+      const T = Math.max(1, duration);
+      let wx = vx * T;
+      let wy = vy * T;
+      const dx = to.cx - from.cx;
+      const dy = to.cy - from.cy;
+      const dist = Math.hypot(dx, dy);
+      // Cap inherited momentum at 1.2× the remaining gap so the quintic stays
+      // well behaved (no loops past the target).
+      const wLen = Math.hypot(wx, wy);
+      const cap = dist * 1.2;
+      if (wLen > cap && wLen > 0) {
+        const k = cap / wLen;
+        wx *= k;
+        wy *= k;
+      }
+      const cx3 = 10 * dx - 6 * wx;
+      const cx4 = -15 * dx + 8 * wx;
+      const cx5 = 6 * dx - 3 * wx;
+      const cy3 = 10 * dy - 6 * wy;
+      const cy4 = -15 * dy + 8 * wy;
+      const cy5 = 6 * dy - 3 * wy;
+      return {
+        from,
+        to,
+        start,
+        duration,
+        sample(p: number) {
+          const t = Math.min(1, Math.max(0, p));
+          const t2 = t * t;
+          const t3 = t2 * t;
+          const t4 = t3 * t;
+          const t5 = t4 * t;
+          return {
+            cx: from.cx + wx * t + cx3 * t3 + cx4 * t4 + cx5 * t5,
+            cy: from.cy + wy * t + cy3 * t3 + cy4 * t4 + cy5 * t5,
+            vx: (wx + 3 * cx3 * t2 + 4 * cx4 * t3 + 5 * cx5 * t4) / T,
+            vy: (wy + 3 * cy3 * t2 + 4 * cy4 * t3 + 5 * cy5 * t4) / T,
+          };
+        },
+      };
+    }
+
+    function startBoxFlight(to: BoxFrame, now: number) {
+      const reduced = boxReduceMotion.matches;
+      // Inherit the current velocity if a flight is already under way.
+      let vx = 0;
+      let vy = 0;
+      if (boxFlight && !reduced) {
+        const prev = boxFlight.sample((now - boxFlight.start) / boxFlight.duration);
+        vx = prev.vx;
+        vy = prev.vy;
+      }
+      const from = { ...box };
+      const dx = to.cx - from.cx;
+      const dy = to.cy - from.cy;
+      const dist = Math.hypot(dx, dy);
+      const ux = dist > 0.001 ? dx / dist : 1;
+      const uy = dist > 0.001 ? dy / dist : 0;
+      // Fitts's law: D is centre-to-centre distance, W the target's extent
+      // measured along the direction of travel.
+      const width = Math.abs(ux) * to.w + Math.abs(uy) * to.h;
+      const speed = Math.hypot(vx, vy);
+      if (!reduced && boxFlight && speed > 0.03) {
+        // Retarget mid-flight: velocity-preserving corrective submovement.
+        const duration = fittsDuration(dist, width, FLIGHT_CHASE_MIN_MS, FLIGHT_CHASE_MAX_MS);
+        boxFlight = makeChaseFlight(from, to, vx, vy, now, duration);
+      } else {
+        const duration = reduced ? 1 : fittsDuration(dist, width, FLIGHT_MIN_MS, FLIGHT_MAX_MS);
+        boxFlight = makeArcFlight(from, to, dist, now, duration);
+      }
+    }
+
+    function beginBoxFade(now: number, immediate: boolean) {
+      if (boxOpacity <= 0.001) {
+        boxPhase = 'rest';
+        return;
+      }
+      const reduced = boxReduceMotion.matches;
+      if (immediate || reduced) {
+        boxPhase = 'fade';
+        boxFadeStart = now;
+        boxFadeFrom = boxOpacity;
+      } else {
+        boxPhase = 'hold';
+        boxHoldUntil = now + BOX_HOLD_MS;
+      }
+    }
+
+    function updateSnapbox(now: number, snap: SnapTarget | null, magnetic: boolean, dt: number) {
+      const reduced = boxReduceMotion.matches;
+
+      if (snap) {
+        const to = rectToBox(snap.rect);
+        if (snap.el !== boxActiveTarget || !boxReady) {
+          boxActiveTarget = snap.el;
+          if (!boxReady || boxOpacity <= 0.02) {
+            // Nothing on screen to fly from: appear right on the control.
+            box = to;
+            boxReady = true;
+            boxFlight = null;
+          } else {
+            startBoxFlight(to, now);
+          }
+        } else if (!boxFlight) {
+          // Resting on the same control: track live layout (scroll / resize).
+          box = to;
+        }
+        boxPhase = 'rest';
+        // Fast color recovery: back to full strength within ~120ms.
+        if (reduced) {
+          boxOpacity = 1;
+        } else {
+          boxOpacity += (1 - boxOpacity) * (1 - Math.exp(-dt * BOX_RESTORE_RATE));
+          if (boxOpacity > 0.985) boxOpacity = 1;
+        }
+      } else {
+        if (boxActiveTarget) {
+          boxActiveTarget = null;
+          // Mid-flight escape (or magnetic beacon hand-off) fades right away
+          // while the curve keeps carrying the box to its destination; leaving
+          // from rest lingers first, then fades.
+          beginBoxFade(now, boxFlight !== null || magnetic);
+        }
+        if (boxPhase === 'hold' && now >= boxHoldUntil) {
+          boxPhase = 'fade';
+          boxFadeStart = now;
+          boxFadeFrom = boxOpacity;
+        } else if (boxPhase === 'fade') {
+          const fadeDur = reduced ? 100 : BOX_FADE_MS;
+          const p = Math.min(1, (now - boxFadeStart) / fadeDur);
+          const remain = 1 - p;
+          boxOpacity = boxFadeFrom * Math.pow(remain, 1.7);
+          if (p >= 1) {
+            boxOpacity = 0;
+            boxPhase = 'rest';
+          }
+        }
+      }
+
+      if (boxFlight) {
+        const f = boxFlight;
+        const p = Math.min(1, (now - f.start) / f.duration);
+        const state = f.sample(p);
+        box.cx = state.cx;
+        box.cy = state.cy;
+        // Width/height morph along the minimum-jerk progress s(t).
+        const s = 10 * p ** 3 - 15 * p ** 4 + 6 * p ** 5;
+        box.w = f.from.w + (f.to.w - f.from.w) * s;
+        box.h = f.from.h + (f.to.h - f.from.h) * s;
+        if (p >= 1) {
+          box = { ...f.to };
+          boxFlight = null;
+        }
+      }
+
+      if (boxReady && boxOpacity > 0.001) {
+        const sx = box.cx - box.w * 0.5;
+        const sy = box.cy - box.h * 0.5;
+        const transform = `translate3d(${sx}px, ${sy}px, 0)`;
+        if (transform !== lastSnapboxTransform) {
+          lastSnapboxTransform = transform;
+          snapbox.style.transform = transform;
+        }
+        const size = `${box.w}px|${box.h}px`;
+        if (size !== lastSnapboxSize) {
+          lastSnapboxSize = size;
+          snapbox.style.width = `${box.w}px`;
+          snapbox.style.height = `${box.h}px`;
+        }
+      }
+      const opacityText =
+        boxOpacity <= 0.001 ? '0' : boxOpacity >= 0.999 ? '1' : boxOpacity.toFixed(3);
+      if (opacityText !== lastSnapboxOpacity) {
+        lastSnapboxOpacity = opacityText;
+        snapbox.style.opacity = opacityText;
+      }
+    }
 
     const trail = Array.from({ length: TRAIL_COUNT }, () => ({ x: dotX, y: dotY }));
 
@@ -237,8 +625,12 @@
             : null;
           stageRectDirty = false;
         }
-        const originX = stageRect ? stageRect.left + stageRect.width * 0.5 : window.innerWidth * 0.5;
-        const originY = stageRect ? stageRect.top + stageRect.height * 0.5 : window.innerHeight * 0.5;
+        const originX = stageRect
+          ? stageRect.left + stageRect.width * 0.5
+          : window.innerWidth * 0.5;
+        const originY = stageRect
+          ? stageRect.top + stageRect.height * 0.5
+          : window.innerHeight * 0.5;
         const dx = rawX - originX;
         const dy = rawY - originY;
         const range =
@@ -285,9 +677,7 @@
               x: magnetic.x,
               y: magnetic.y,
               state: magnetic.state,
-              label: t(
-                magnetic.state === 'link' ? 'cursor.action.open' : 'cursor.action.beacon',
-              ),
+              label: t(magnetic.state === 'link' ? 'cursor.action.open' : 'cursor.action.beacon'),
               el: null,
             }
           : null;
@@ -342,28 +732,7 @@
         root.classList.toggle('is-magnetic', magneticSnap);
       }
 
-      if (domSnap) {
-        // Reuse the rect collected for snap detection; reading a live DOMRect
-        // every frame would force a synchronous layout after the HUD updates.
-        const r = domSnap.target.rect;
-        if (r.width > 0) {
-          const sx = r.left - 6;
-          const sy = r.top - 6;
-          const sw = r.width + 12;
-          const sh = r.height + 12;
-          const transform = `translate3d(${sx}px, ${sy}px, 0)`;
-          if (transform !== lastSnapboxTransform) {
-            lastSnapboxTransform = transform;
-            snapbox.style.transform = transform;
-          }
-          const size = `${sw}px|${sh}px`;
-          if (size !== lastSnapboxSize) {
-            lastSnapboxSize = size;
-            snapbox.style.width = `${sw}px`;
-            snapbox.style.height = `${sh}px`;
-          }
-        }
-      }
+      updateSnapbox(now, domSnap?.target ?? null, magneticSnap, dt);
 
       const locW = locatorWidth || 120;
       const locH = locatorHeight || 26;
@@ -428,6 +797,14 @@
       beaconSnap = null;
       root.classList.remove('is-visible', 'is-snapped', 'is-magnetic');
       currentSnap = null;
+      boxOpacity = 0;
+      boxPhase = 'rest';
+      boxFlight = null;
+      boxActiveTarget = null;
+      if (lastSnapboxOpacity !== '0') {
+        lastSnapboxOpacity = '0';
+        snapbox.style.opacity = '0';
+      }
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
@@ -842,21 +1219,8 @@
     border-radius: 15px;
     background-color: color-mix(in oklab, var(--color-klein-400) 5%, transparent);
     opacity: 0;
-    transition:
-      opacity 180ms var(--ease-out-quart),
-      width 240ms var(--ease-out-quart),
-      height 240ms var(--ease-out-quart),
-      border-radius 240ms var(--ease-out-quart);
-    will-change: transform, width, height;
-  }
-
-  .obs-cursor.is-visible.is-snapped .obs-cursor__snapbox {
-    opacity: 1;
-  }
-
-  /* Magnetic beacon snap uses the reticle itself — no rectangular snap box. */
-  .obs-cursor.is-visible.is-snapped.is-magnetic .obs-cursor__snapbox {
-    opacity: 0;
+    /* opacity / geometry are animated per-frame in JS (see updateSnapbox) */
+    will-change: transform, width, height, opacity;
   }
 
   .obs-cursor__corner {
@@ -1125,7 +1489,6 @@
   @media (prefers-reduced-motion: reduce) {
     .obs-cursor__ring,
     .obs-cursor__icon,
-    .obs-cursor__snapbox,
     .obs-cursor__locator {
       transition-duration: 100ms;
     }

@@ -44,7 +44,6 @@ export const en: Record<MessageKey, string> = {
   'archive.timelineAria': 'All records in chronological order',
   'archive.emptyBefore': 'No records in the archive yet. Add a Markdown file under ',
   'archive.emptyAfter': ' and it will appear here.',
-  'archive.viewLabel': 'TIMELINE VIEW',
 
   'index.metaTitle': 'Record Index · Static Void Observatory',
   'index.metaDescription':
@@ -55,7 +54,6 @@ export const en: Record<MessageKey, string> = {
   'index.statTags': 'TAGS',
   'index.toArchive': 'TIMELINE ARCHIVE',
   'index.toIndex': 'RECORD INDEX',
-  'index.viewLabel': 'FILTER VIEW',
   'index.navLabel': 'Choose how records are sorted',
   'index.navCaption': 'SORT',
   'index.sortLatest': 'Newest first',
@@ -141,9 +139,6 @@ export const en: Record<MessageKey, string> = {
   'hero.display': 'OBSERVATORY',
   'hero.subtitle': 'Static Void Observatory',
   'hero.enter': 'ENTER',
-  'hero.coords.lat': 'LAT',
-  'hero.coords.lon': 'LON',
-  'hero.coords.elev': 'ELEV',
 
   'model.badge': 'RT-65 · TRIANGULATED ARRAY',
   'model.points': 'VERTICES',

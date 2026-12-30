@@ -176,10 +176,3 @@ const panels: Record<Locale, DemoPanel> = { zh: zhPanel, en: enPanel };
 export function getPanelCopy(locale: Locale): DemoPanel {
   return panels[locale] ?? zhPanel;
 }
-
-/** Hero coordinate readouts — numbers are never translated, only the prefixes are. */
-export const SITE_COORDS = [
-  { id: 'lat', value: '46°12′N' },
-  { id: 'lon', value: '122°08′E' },
-  { id: 'elev', value: '240 m' },
-] as const;

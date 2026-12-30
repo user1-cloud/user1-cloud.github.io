@@ -449,7 +449,13 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
 
       // Section-title sidebar (mounted by the shared layout): glide the reader
       // to the chosen heading. Delegated on `document` because the rail is no
-      // longer a descendant of `.reader-shell`.
+      // longer a descendant of `.reader-shell`. Must run in the capture phase:
+      // Astro's ClientRouter also listens for anchor clicks on `document`
+      // (bubble) and would otherwise treat `#section-N` as an intra-page
+      // navigation and assign `location.href`, letting the browser jump the
+      // nested reader to the heading instantly before Lenis can animate it.
+      // We only prevent the default action (no stopPropagation) so the shared
+      // rail's own click handler still closes its mobile panel.
       document.addEventListener(
         'click',
         (event) => {
@@ -458,15 +464,13 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
           if (!link) return;
           const href = link.getAttribute('href') ?? '';
           if (!href.startsWith('#section-')) return;
-          event.preventDefault();
-          event.stopPropagation();
           const element = document.getElementById(decodeURIComponent(href.slice(1)));
-          if (element && reader.contains(element)) {
-            writeHash(element.id);
-            scrollToElement(element);
-          }
+          if (!element || !reader.contains(element)) return;
+          event.preventDefault();
+          writeHash(element.id);
+          scrollToElement(element);
         },
-        { signal },
+        { signal, capture: true },
       );
 
       // Mirror browser history / manual hash changes onto the reader scroller.

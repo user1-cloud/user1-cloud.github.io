@@ -229,7 +229,6 @@
 
 <section class="tools" aria-label={t('index.toolsAria')}>
   <div class="viewbar">
-    <span class="eyebrow viewbar__label">{t('index.viewLabel')}</span>
     <a class="pill-btn viewbar__switch" href="/articles/archive/">
       <span class="eyebrow">{t('index.toArchive')}</span>
       <span class="viewbar__icon" aria-hidden="true"><Icon name="arrow-right" size={12} stroke={1.7} /></span>
@@ -424,10 +423,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 12px;
-  }
-
-  .viewbar__label {
-    color: var(--color-muted);
   }
 
   .viewbar__switch {

@@ -132,6 +132,13 @@
   --drawer-w: min(320px, 86vw);
   --topbar-h: 64px;
   --main-pad: 56px;
+  /* Floating left dock (SideRail .dock) real box: fixed at left:16px on every
+     desktop viewport, 52px wide = 38px button + 6px padding + 1px border each
+     side. Content that sits beside it (home hero) must clear 16 + 52 = 68px
+     plus breathing room, independent of viewport width/height. */
+  --dock-left: 16px;
+  --dock-w: 52px;
+  --rail-clear: calc(var(--dock-left) + var(--dock-w) + var(--space-6));
   --grid-cell: 64px;
   --grid-line: color-mix(in oklab, var(--color-ink) 4.5%, transparent);
 

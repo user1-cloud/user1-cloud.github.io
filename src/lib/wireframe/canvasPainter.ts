@@ -16,6 +16,7 @@ import {
   LINE_BUCKETS,
   POINT_BUCKETS,
   clamp,
+  computeStrokeScale,
   projectWorldPoint,
   withAlpha,
   type BeaconPaintOpts,
@@ -37,6 +38,7 @@ export class StageCanvas2DPainter {
   private width = 1;
   private height = 1;
   private dpr = 1;
+  private strokeScale = 1;
   private palette: TelescopePalette;
   private backdrop: HTMLCanvasElement | null = null;
   private backdropKey = '';
@@ -74,6 +76,7 @@ export class StageCanvas2DPainter {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.dpr = dpr;
+    this.strokeScale = computeStrokeScale(this.width, this.height);
     const pixelW = Math.round(this.width * dpr);
     const pixelH = Math.round(this.height * dpr);
     if (this.canvas.width !== pixelW) this.canvas.width = pixelW;
@@ -220,7 +223,7 @@ export class StageCanvas2DPainter {
         const nearWeight = Math.pow(1 - t, 1.35);
         ctx.globalAlpha =
           (alphaFar + nearWeight * alphaNear) * BEACON_FADE_TABLE[fadeBand]! * alpha;
-        ctx.lineWidth = widthFar + nearWeight * widthNear;
+        ctx.lineWidth = (widthFar + nearWeight * widthNear) * this.strokeScale;
         ctx.beginPath();
         for (let e = start; e !== -1; e = next[e]!) {
           const a = edges[e * 2]!;
@@ -302,7 +305,7 @@ export class StageCanvas2DPainter {
       const nearWeight = Math.pow(1 - t, 1.55);
       ctx.globalAlpha =
         ((palette.isDark ? 0.075 : 0.06) + nearWeight * (palette.isDark ? 0.56 : 0.62)) * alpha;
-      ctx.lineWidth = 0.62 + nearWeight * 0.66;
+      ctx.lineWidth = (0.62 + nearWeight * 0.66) * this.strokeScale;
       ctx.beginPath();
       for (let e = start; e !== -1; e = next[e]!) {
         const a = edges[e * 2]!;
@@ -337,7 +340,8 @@ export class StageCanvas2DPainter {
       if (start === -1) continue;
       const t = (bucket + 0.5) / POINT_BUCKETS;
       const nearWeight = Math.pow(1 - t, 1.4);
-      const size = (0.85 + nearWeight * 1.15) * (this.dpr > 1.5 ? 0.92 : 1);
+      const size =
+        (0.85 + nearWeight * 1.15) * this.strokeScale * (this.dpr > 1.5 ? 0.92 : 1);
       const half = size * 0.5;
       ctx.globalAlpha = 0.065 + nearWeight * (palette.isDark ? 0.44 : 0.38);
       ctx.beginPath();

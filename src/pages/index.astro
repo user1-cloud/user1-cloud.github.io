@@ -82,14 +82,25 @@ const signalArticles = (await getSignalArticles()).slice(0, 5);
     padding-bottom: var(--space-5);
   }
 
+  /* The left dock is fixed at x = 16–68px on every desktop viewport (only the
+     bottom-dock layout below 1024px moves it), so the hero column must clear
+     it at every desktop width/height — not only on the tall-desktop breakpoint
+     below. Previously 1024–1199px used 40px and short desktops (height ≤640px,
+     e.g. 1280×720 / 1366×768 with browser chrome) fell back to 56px, leaving
+     the title, coords and CTA half-hidden under the dock. */
+  @media (min-width: 1024px) {
+    .scene :global(.hero) {
+      padding-left: max(var(--main-pad), var(--rail-clear));
+    }
+  }
+
   .scene :global(.hero__cta) {
-    margin-top: var(--space-4);
+    margin-top: var(--space-6);
   }
 
   @media (min-width: 1200px) and (min-height: 641px) {
     .scene :global(.hero) {
       padding-top: clamp(96px, 17vh, 176px);
-      padding-left: 96px;
     }
 
     .scene :global(.hero__display) {
@@ -101,22 +112,14 @@ const signalArticles = (await getSignalArticles()).slice(0, 5);
       font-size: clamp(1rem, 0.82rem + 0.42vw, 1.3rem);
     }
 
-    .scene :global(.hero__coords) {
-      margin-top: clamp(16px, 3vh, 32px);
-    }
-
     .scene :global(.hero__cta) {
-      margin-top: var(--space-5);
+      margin-top: var(--space-7);
     }
   }
 
   @media (min-width: 1200px) and (min-height: 641px) and (max-height: 740px) {
     .scene :global(.hero) {
       padding-top: clamp(44px, 8vh, 76px);
-    }
-
-    .scene :global(.hero__coords) {
-      margin-top: var(--space-4);
     }
   }
 
@@ -133,10 +136,6 @@ const signalArticles = (await getSignalArticles()).slice(0, 5);
       margin-top: 8px;
     }
 
-    .scene :global(.hero__coords) {
-      margin-top: 14px;
-    }
-
     .scene :global(.hero__cta) {
       margin-top: 16px;
     }
@@ -151,10 +150,6 @@ const signalArticles = (await getSignalArticles()).slice(0, 5);
 
     .scene :global(.hero__display) {
       font-size: clamp(1.6rem, 5vw, 2.2rem);
-    }
-
-    .scene :global(.hero__coords) {
-      margin-top: 8px;
     }
 
     .scene :global(.hero__cta) {

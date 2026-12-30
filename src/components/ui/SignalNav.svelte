@@ -3,32 +3,8 @@
   import { t, type MessageKey } from '@/i18n';
   import { hydrateUi, ui } from '@/state/ui.svelte';
   import { readHashId, scrollToHashTarget, writeHash } from '@/lib/hashNav';
+  import { prefersReducedMotion } from '@/lib/motion';
   import Icon from './Icon.svelte';
-
-  const handleItemClick = (event: MouseEvent, item: SignalNavItem) => {
-    closeMobile();
-    // Modified clicks keep native anchor behaviour (open in new tab, etc.).
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-      return;
-    }
-
-    if (selectable) {
-      event.preventDefault();
-      event.stopPropagation();
-      window.dispatchEvent(new CustomEvent('observatory:select', { detail: { id: item.id } }));
-      writeHash(item.id);
-      return;
-    }
-
-    if (!item.href.startsWith('#')) return;
-    // Article reader intercepts its own rail clicks (nested Lenis + hash sync).
-    if (document.querySelector('[data-article-reader]')) return;
-
-    event.preventDefault();
-    event.stopPropagation();
-    writeHash(item.id);
-    scrollToHashTarget(item.id, true);
-  };
 
   interface SignalNavItem {
     id: string;
@@ -74,10 +50,68 @@
     selectable = false,
   }: Props = $props();
 
-  const navLabel = $derived(labelKey ? t(labelKey) : (label ?? t('nav.dateLabel')));
-  const navCaption = $derived(captionKey ? t(captionKey) : (caption ?? t('nav.caption')));
+  interface NavConfig {
+    items: SignalNavItem[];
+    label?: string;
+    labelKey?: MessageKey;
+    caption?: string;
+    captionKey?: MessageKey;
+    display: 'date' | 'title';
+    spy: boolean;
+    scroller?: string;
+    selectable: boolean;
+  }
+
+  const readProps = (): NavConfig => ({
+    items,
+    label,
+    labelKey,
+    caption,
+    captionKey,
+    display,
+    spy,
+    scroller,
+    selectable,
+  });
+
+  const signatureOf = (c: NavConfig): string =>
+    JSON.stringify({
+      items: c.items.map((it) => [
+        it.id,
+        it.href,
+        it.label,
+        it.labelEn ?? '',
+        it.date ?? '',
+        it.active ? 1 : 0,
+        it.weight ?? '',
+      ]),
+      label: c.label ?? '',
+      labelKey: c.labelKey ?? '',
+      caption: c.caption ?? '',
+      captionKey: c.captionKey ?? '',
+      display: c.display,
+      spy: c.spy,
+      scroller: c.scroller ?? '',
+      selectable: c.selectable,
+    });
+
+  // Right rail is a persistent island: on soft navigations Astro keeps this
+  // instance and updates its props in place. `cfg` is the content currently
+  // shown; it is swapped only after the quick fade-out so every content change
+  // reads as fade out -> fade in (never an instant text swap).
+  let cfg = $state<NavConfig>({ items, label, labelKey, caption, captionKey, display, spy, scroller, selectable });
+  const navItems = $derived(cfg.items);
+  const navDisplay = $derived(cfg.display);
+  const navSpy = $derived(cfg.spy);
+  const navSelectable = $derived(cfg.selectable);
+  const navScroller = $derived(cfg.scroller);
+  const navLabel = $derived(cfg.labelKey ? t(cfg.labelKey) : (cfg.label ?? t('nav.dateLabel')));
+  const navCaption = $derived(cfg.captionKey ? t(cfg.captionKey) : (cfg.caption ?? t('nav.caption')));
   const itemText = (item: SignalNavItem): string =>
     ui.locale === 'en' && item.labelEn ? item.labelEn : item.label;
+
+  const OUT_MS = 90;
+  const IN_MS = 180;
 
   let spyActive = $state<string | null>(null);
   let selectedId = $state<string | null>(null);
@@ -85,6 +119,15 @@
   let mobileOpen = $state(false);
   let toggleEl = $state<HTMLButtonElement | null>(null);
   let navEl = $state<HTMLElement | null>(null);
+  /** Persistent-component content change: quick fade out, swap, quick fade in. */
+  let fadePhase = $state<'idle' | 'out' | 'in'>('idle');
+
+  let hydrated = false;
+  let lastSig = '';
+  let fadeOutAt = 0;
+  let swapTimer = 0;
+  let phaseTimer = 0;
+  let pendingConfig: NavConfig | null = null;
 
   const closeMobile = (restoreFocus = false) => {
     if (!mobileOpen) return;
@@ -92,15 +135,112 @@
     if (restoreFocus) toggleEl?.focus();
   };
   let activeId = $derived(
-    selectable
+    navSelectable
       ? selectedId
-      : spy
-        ? (spyActive ?? items[0]?.id ?? null)
-        : (items.find((item) => item.active)?.id ?? null),
+      : navSpy
+        ? (spyActive ?? navItems[0]?.id ?? null)
+        : (navItems.find((item) => item.active)?.id ?? null),
   );
 
   const clampWeight = (value: number | undefined): number =>
     Math.min(1, Math.max(0.24, value ?? 0.5));
+
+  const clearFadeTimers = () => {
+    window.clearTimeout(swapTimer);
+    window.clearTimeout(phaseTimer);
+    swapTimer = 0;
+    phaseTimer = 0;
+  };
+
+  const beginFadeOut = () => {
+    if (fadePhase === 'out') return;
+    window.clearTimeout(phaseTimer);
+    phaseTimer = 0;
+    fadePhase = 'out';
+    fadeOutAt = performance.now();
+  };
+
+  const fadeBackIn = () => {
+    window.clearTimeout(phaseTimer);
+    requestAnimationFrame(() => {
+      fadePhase = 'in';
+      phaseTimer = window.setTimeout(() => {
+        if (fadePhase === 'in') fadePhase = 'idle';
+      }, IN_MS + 40);
+    });
+  };
+
+  const applyConfig = (next: NavConfig) => {
+    cfg = next;
+    mobileOpen = false;
+    spyActive = null;
+    if (next.selectable) {
+      const initial = readHashId();
+      const valid = initial && next.items.some((item) => item.id === initial);
+      selectedId = valid ? initial : (next.items.find((item) => item.active)?.id ?? null);
+    } else {
+      selectedId = null;
+    }
+  };
+
+  const swapContent = (next: NavConfig) => {
+    pendingConfig = next;
+    clearFadeTimers();
+    if (prefersReducedMotion()) {
+      applyConfig(next);
+      pendingConfig = null;
+      fadePhase = 'idle';
+      return;
+    }
+    beginFadeOut();
+    const wait = Math.max(0, OUT_MS - (performance.now() - fadeOutAt));
+    swapTimer = window.setTimeout(() => {
+      swapTimer = 0;
+      pendingConfig = null;
+      applyConfig(next);
+      fadeBackIn();
+    }, wait);
+  };
+
+  // Props changed after mount (persisted across a soft navigation): animate the
+  // content change instead of swapping text instantly.
+  $effect(() => {
+    const next = readProps();
+    const sig = signatureOf(next);
+    if (!hydrated) {
+      hydrated = true;
+      lastSig = sig;
+      return;
+    }
+    if (sig === lastSig) return;
+    lastSig = sig;
+    swapContent(next);
+  });
+
+  const handleItemClick = (event: MouseEvent, item: SignalNavItem) => {
+    closeMobile();
+    // Modified clicks keep native anchor behaviour (open in new tab, etc.).
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+
+    if (navSelectable) {
+      event.preventDefault();
+      event.stopPropagation();
+      window.dispatchEvent(new CustomEvent('observatory:select', { detail: { id: item.id } }));
+      writeHash(item.id);
+      return;
+    }
+
+    if (!item.href.startsWith('#')) return;
+    // Article reader intercepts its own rail clicks (nested Lenis + hash sync).
+    if (document.querySelector('[data-article-reader]')) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    writeHash(item.id);
+    scrollToHashTarget(item.id, true);
+  };
 
   onMount(() => {
     const desktopQuery = window.matchMedia('(min-width: 1200px)');
@@ -122,27 +262,59 @@
     const onRouteSwap = () => {
       mobileOpen = false;
     };
+
+    // Persistent component: start fading out as soon as a soft navigation
+    // begins; the fade-in happens after the new props arrive (or on page load
+    // when our content turns out to be unchanged).
+    const onBeforePreparation = (event: Event) => {
+      if (prefersReducedMotion()) return;
+      const ev = event as Event & { from?: URL | string; to?: URL | string; signal?: AbortSignal };
+      try {
+        const from = new URL(String(ev.from ?? location.href), location.href);
+        const to = ev.to ? new URL(String(ev.to), String(from)) : null;
+        if (!to) return;
+        if (to.pathname === from.pathname && to.search === from.search) return;
+      } catch {
+        return;
+      }
+      beginFadeOut();
+      ev.signal?.addEventListener(
+        'abort',
+        () => {
+          if (!pendingConfig && swapTimer === 0) fadeBackIn();
+        },
+        { once: true },
+      );
+    };
+
+    const onPageLoad = () => {
+      window.setTimeout(() => {
+        if (fadePhase === 'out' && !pendingConfig && swapTimer === 0) fadeBackIn();
+      }, 0);
+    };
+
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('astro:after-swap', onRouteSwap);
+    document.addEventListener('astro:before-preparation', onBeforePreparation);
+    document.addEventListener('astro:page-load', onPageLoad);
     return () => {
       desktopQuery.removeEventListener('change', onViewportChange);
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('astro:after-swap', onRouteSwap);
+      document.removeEventListener('astro:before-preparation', onBeforePreparation);
+      document.removeEventListener('astro:page-load', onPageLoad);
+      clearFadeTimers();
     };
   });
 
   onMount(() => {
-    if (!selectable) return;
-    // Deep links such as `#sort-updated` start with the matching item selected;
-// otherwise fall back to the item flagged `active` (if the page offers one).
-    const initial = readHashId();
-    if (initial && items.some((item) => item.id === initial)) {
-      selectedId = initial;
-    } else {
-      const fallback = items.find((item) => item.active)?.id;
-      if (fallback) selectedId = fallback;
+    hydrateUi();
+    if (cfg.selectable) {
+      const initial = readHashId();
+      const valid = initial && cfg.items.some((item) => item.id === initial);
+      selectedId = valid ? initial : (cfg.items.find((item) => item.active)?.id ?? null);
     }
     const onSelect = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: string | null } | undefined>).detail;
@@ -152,26 +324,27 @@
     return () => window.removeEventListener('observatory:select', onSelect);
   });
 
-  onMount(() => {
-    hydrateUi();
-    if (!spy) return;
+  $effect(() => {
+    if (!navSpy) return;
+    const currentItems = navItems;
+    const scrollerSelector = navScroller;
 
     const controller = new AbortController();
     const { signal } = controller;
     let frame = 0;
-    const scrollTarget = scroller
-      ? document.querySelector<HTMLElement>(scroller) ?? window
+    const scrollTarget = scrollerSelector
+      ? (document.querySelector<HTMLElement>(scrollerSelector) ?? window)
       : window;
     const customScroller = scrollTarget instanceof HTMLElement ? scrollTarget : null;
 
     const measure = () => {
       frame = 0;
-      if (customScroller && items.length > 0) {
+      if (customScroller && currentItems.length > 0) {
         const atBottom =
           customScroller.scrollTop + customScroller.clientHeight >=
           customScroller.scrollHeight - 4;
         if (atBottom) {
-          spyActive = items[items.length - 1]!.id;
+          spyActive = currentItems[currentItems.length - 1]!.id;
           return;
         }
       }
@@ -180,7 +353,7 @@
       let bestId: string | null = null;
       let bestDistance = Number.POSITIVE_INFINITY;
 
-      for (const item of items) {
+      for (const item of currentItems) {
         const el = document.getElementById(item.id);
         if (!el) continue;
         const rect = el.getBoundingClientRect();
@@ -212,10 +385,10 @@
   });
 </script>
 
-{#if items.length > 0}
+{#if navItems.length > 0}
   <button
     type="button"
-    class={`signal-toggle${mobileOpen ? ' is-open' : ''}`}
+    class={`signal-toggle${mobileOpen ? ' is-open' : ''}${fadePhase === 'out' ? ' is-fading-out' : ''}${fadePhase === 'in' ? ' is-fading-in' : ''}`}
     aria-label={mobileOpen ? t('nav.close') : t('nav.open')}
     aria-expanded={mobileOpen}
     aria-controls="signal-nav-panel"
@@ -225,20 +398,20 @@
     <Icon name={mobileOpen ? 'close' : 'menu'} size={18} stroke={1.6} />
   </button>
   <nav
-    class={`signal-nav${mobileOpen ? ' is-open' : ''}`}
+    class={`signal-nav${mobileOpen ? ' is-open' : ''}${fadePhase === 'out' ? ' is-fading-out' : ''}${fadePhase === 'in' ? ' is-fading-in' : ''}`}
     id="signal-nav-panel"
     aria-label={navLabel}
     bind:this={navEl}
   >
     <span class="signal-nav__cap eyebrow" aria-hidden="true">{navCaption}</span>
     <ol class="signal-nav__list">
-      {#each items as item (item.id)}
+      {#each navItems as item (item.id)}
         <li>
           <a
             class="signal-nav__item"
             href={item.href}
             aria-current={item.id === activeId
-              ? selectable
+              ? navSelectable
                 ? 'true'
                 : item.active
                   ? 'page'
@@ -247,7 +420,7 @@
             style={`--w: ${item.id === activeId ? 1 : clampWeight(item.weight)}`}
             onclick={(event) => handleItemClick(event, item)}
           >
-            {#if display === 'title'}
+            {#if navDisplay === 'title'}
               <span class="signal-nav__title">{itemText(item)}</span>
             {:else}
               <span class="signal-nav__label">{itemText(item)}</span>
@@ -527,5 +700,20 @@
     .signal-nav__title {
       max-width: min(190px, calc(100vw - 100px));
     }
+  }
+
+  /* Persistent-component content change: quick fade out -> swap -> quick fade
+     in (see swapContent in the script). Kept last so the fade classes win over
+     the mobile open/closed transitions above. */
+  .signal-nav.is-fading-out,
+  .signal-toggle.is-fading-out {
+    opacity: 0;
+    transition: opacity 90ms var(--ease-in-quart);
+  }
+
+  .signal-nav.is-fading-in,
+  .signal-toggle.is-fading-in {
+    opacity: 1;
+    transition: opacity 180ms var(--ease-out-quart);
   }
 </style>

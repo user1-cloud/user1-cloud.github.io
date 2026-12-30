@@ -333,25 +333,37 @@ html.is-booting:not(.is-boot-revealing) :not(.boot, .boot *) {
   animation-play-state: paused !important;
 }
 
-/* Fallback page content fade (used when no role switch applies). */
-html.is-content-leaving .page-shell,
-html.is-content-leaving .beacon-shell,
-html.is-content-leaving .reader-shell,
-html.is-content-leaving .hero,
-html.is-content-leaving .signals,
-html.is-content-leaving .signal-nav {
-  opacity: 0;
-  transition: opacity 150ms var(--ease-in-quart);
+/* ── Default page-switch transition ────────────────────────────────────────
+   Every component that does not persist across a soft navigation gets the
+   default fade (see pageSwitch.ts): old page content leaves through a fixed
+   snapshot layer (`.leave-snapshot`) fading out while the incoming page's
+   component blocks fade in concurrently via the Web Animations API, each with
+   its own small random delay. Persistent components (`transition:persist`)
+   never participate; components with dedicated entrance choreography are
+   excluded by pageSwitch.ts. */
+
+.leave-snapshot {
+  position: fixed;
+  inset: 0;
+  /* Above page content / panels (z 1–10), below rail (20), slab (85) and boot (90). */
+  z-index: 15;
+  overflow: hidden;
+  pointer-events: none;
 }
 
-html.is-content-entering .page-shell,
-html.is-content-entering .beacon-shell,
-html.is-content-entering .reader-shell,
-html.is-content-entering .hero,
-html.is-content-entering .signals,
-html.is-content-entering .signal-nav {
-  opacity: 0;
-  transition: opacity 280ms var(--ease-out-quart);
+/* Scrolled via `top: -scrollY` (no transform) so fixed descendants of the
+   cloned content keep a viewport-based containing block during the fade. */
+.leave-snapshot__inner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .leave-snapshot {
+    display: none;
+  }
 }
 
 /* Title role switch: Klein-blue slab that covers left -> right, is held across
