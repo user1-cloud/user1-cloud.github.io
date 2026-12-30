@@ -26,3 +26,7 @@ pnpm-debug.log*
 .wrangler/
 参考图/
 preview.log
+
+# local planning docs at repo root (keep them out of git)
+/*.md
+!/README.md
