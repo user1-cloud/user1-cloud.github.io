@@ -200,6 +200,9 @@
     let currentSnap: SnapTarget | null = null;
     /** Magnetic lock onto a beacon projected on the canvas (from Stage). */
     let beaconSnap: { x: number; y: number; state: 'select' | 'link' } | null = null;
+    /** Beacon-page pointer focus: keep the cursor at the pointer but show the
+     *  select/focus icon instead of snapping away to the target. */
+    let pointerFocus = false;
     let currentState = 'default';
     let currentModeText = '';
     let currentSnapshot: SnapTarget | null = null;
@@ -664,6 +667,7 @@
       // Magnetic beacon snap only takes over when no DOM control is closer:
       // buttons and links keep their normal pull, the open canvas pulls to the beacon.
       const magnetic = !domSnap && beaconSnap ? beaconSnap : null;
+      const pointerFocusSnap = !domSnap && (magnetic ? magnetic.state === 'select' : pointerFocus);
       const snapInfo = domSnap
         ? {
             x: domSnap.x,
@@ -672,15 +676,25 @@
             label: domSnap.target.label,
             el: domSnap.target.el,
           }
-        : magnetic
+        : pointerFocusSnap
           ? {
-              x: magnetic.x,
-              y: magnetic.y,
-              state: magnetic.state,
-              label: t(magnetic.state === 'link' ? 'cursor.action.open' : 'cursor.action.beacon'),
+              x: rawX,
+              y: rawY,
+              state: 'select' as const,
+              label: t('cursor.action.beacon'),
               el: null,
             }
-          : null;
+          : magnetic
+            ? {
+                // Beacons never pull the pointer itself: the focus tether line
+                // does the pointing while the cursor stays under the mouse.
+                x: rawX,
+                y: rawY,
+                state: magnetic.state,
+                label: t(magnetic.state === 'link' ? 'cursor.action.open' : 'cursor.action.beacon'),
+                el: null,
+              }
+            : null;
       const targetX = snapInfo ? snapInfo.x : rawX;
       const targetY = snapInfo ? snapInfo.y : rawY;
 
@@ -727,7 +741,7 @@
       if (snapped !== root.classList.contains('is-snapped')) {
         root.classList.toggle('is-snapped', snapped);
       }
-      const magneticSnap = magnetic !== null;
+      const magneticSnap = magnetic !== null || pointerFocusSnap;
       if (magneticSnap !== root.classList.contains('is-magnetic')) {
         root.classList.toggle('is-magnetic', magneticSnap);
       }
@@ -795,6 +809,7 @@
       if (!visible && !beaconSnap) return;
       visible = false;
       beaconSnap = null;
+      pointerFocus = false;
       root.classList.remove('is-visible', 'is-snapped', 'is-magnetic');
       currentSnap = null;
       boxOpacity = 0;
@@ -824,6 +839,12 @@
       } else {
         beaconSnap = null;
       }
+      rectsDirty = true;
+    }
+
+    function onBeaconPointerFocus(event: Event) {
+      const detail = (event as CustomEvent<{ active?: boolean } | undefined>).detail;
+      pointerFocus = !!detail?.active;
       rectsDirty = true;
     }
 
@@ -879,6 +900,7 @@
     const onPageSync = () => {
       syncRootClass();
       beaconSnap = null;
+      pointerFocus = false;
       rectsDirty = true;
       lastRectRefresh = 0;
       stageEl = null;
@@ -920,6 +942,7 @@
         document.addEventListener('astro:page-load', onPageSync);
         window.addEventListener('pointermove', onPointerMove, { passive: true });
         window.addEventListener('observatory:beacon-snap', onBeaconSnap);
+        window.addEventListener('observatory:beacon-pointer-focus', onBeaconPointerFocus);
         window.addEventListener('pointerdown', onPressDown, { passive: true });
         window.addEventListener('pointerup', onPressUp, { passive: true });
         window.addEventListener('pointerdown', onPointerDownCapture, true);
@@ -937,6 +960,7 @@
         document.removeEventListener('astro:page-load', onPageSync);
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('observatory:beacon-snap', onBeaconSnap);
+        window.removeEventListener('observatory:beacon-pointer-focus', onBeaconPointerFocus);
         window.removeEventListener('pointerdown', onPressDown);
         window.removeEventListener('pointerup', onPressUp);
         window.removeEventListener('pointerdown', onPointerDownCapture, true);

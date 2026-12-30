@@ -506,11 +506,23 @@ export function buildBeaconField(): BeaconFieldModel {
   const builder = new TriBuilder();
   const beacons: BeaconAnchor[] = [];
 
+  // Placement constraint: keep every pylon inside the full-opacity terrain
+  // (envelope is 1 up to r = 0.64) and within the camera's pan reach at focus
+  // zoom. Out-of-range authored coordinates are pulled radially inward.
+  const BEACON_PLACEMENT_LIMIT = 0.575;
   BEACONS.forEach((entry, index) => {
     const scale = BEACON_SCALES[index % BEACON_SCALES.length] ?? 1;
-    const x = (entry.u - 0.5) * BEACON_MAP.width;
-    const z = (entry.v - 0.5) * BEACON_MAP.depth;
-    const baseY = BEACON_MAP.baseY + sampleHeight(grid, entry.u, entry.v) * BEACON_MAP.height;
+    let x = (entry.u - 0.5) * BEACON_MAP.width;
+    let z = (entry.v - 0.5) * BEACON_MAP.depth;
+    const radius = Math.hypot(x / BEACON_ELLIPSE.rx, z / BEACON_ELLIPSE.rz);
+    if (radius > BEACON_PLACEMENT_LIMIT) {
+      const k = BEACON_PLACEMENT_LIMIT / radius;
+      x *= k;
+      z *= k;
+    }
+    const cu = x / BEACON_MAP.width + 0.5;
+    const cv = z / BEACON_MAP.depth + 0.5;
+    const baseY = BEACON_MAP.baseY + sampleHeight(grid, cu, cv) * BEACON_MAP.height;
     const localTip = addPylon(builder, x, baseY + 0.02, z, scale);
     beacons.push({
       id: entry.id,

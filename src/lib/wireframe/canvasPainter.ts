@@ -459,8 +459,18 @@ export class StageCanvas2DPainter {
       if (clipped) {
         const dist = Math.hypot(base[0] - opts.revealCenterX, base[1] - opts.revealCenterY);
         gate = clamp((opts.revealRadius - dist + 40) / 84, 0, 1);
-        if (gate <= 0.002) return;
       }
+      // Keep projecting every beacon even while its render is gated/far outside
+      // the viewport: the page uses these points to clamp labels to the viewport
+      // and to aim focus leaders at offscreen beacons.
+      beaconPoints.push({
+        id: anchor.id,
+        x: top[0],
+        y: top[1],
+        baseX: base[0],
+        baseY: base[1],
+      });
+      if (gate <= 0.002) return;
       const isSelected = anchor.id === selected;
       const isHover = anchor.id === hover;
       const level = isSelected ? 1 : isHover ? 0.68 : 0.34;
@@ -545,14 +555,6 @@ export class StageCanvas2DPainter {
         ctx.stroke();
       }
       ctx.restore();
-
-      beaconPoints.push({
-        id: anchor.id,
-        x: top[0],
-        y: top[1],
-        baseX: base[0],
-        baseY: base[1],
-      });
     });
     ctx.globalAlpha = 1;
   }

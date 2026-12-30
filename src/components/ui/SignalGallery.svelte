@@ -147,6 +147,14 @@
    * Wheel angle is the only clock this component reads — no timers, no easing loops.
    */
   const SPAN = 4.2;
+  /**
+   * Card progress follows the dish wheel angle multiplied by this gain. The
+   * home turntable itself is speed-capped (HOME_MAX_SPIN_SPEED) so the wireframe
+   * turns calmly, but the cards should still swap briskly on scroll — scaling
+   * here keeps them deterministic (still a pure function of the wheel angle)
+   * while decoupling their pace from the dish.
+   */
+  const CARD_SCROLL_GAIN = 2;
   /** Card phase landmarks within one cycle: settled until 0.5, swap (e = 0) at 0.75. */
   const DISSOLVE_START = 0.5;
   const SWAP = 0.75;
@@ -888,11 +896,12 @@
   }
 
   function applyAngle(angle: number, geo: Geo, settled: boolean): void {
+    const cardAngle = angle * CARD_SCROLL_GAIN;
     let i0 = 0;
     let i1 = 0;
     for (let slot = 0; slot < blocks.length; slot += 1) {
       const block = blocks[slot]!;
-      const ph = cardPhase(angle, slot, SPAN);
+      const ph = cardPhase(cardAngle, slot, SPAN);
       const index = reduced ? 0 : ph.index;
       if (slot === 0) i0 = index;
       else i1 = index;
@@ -908,7 +917,7 @@
         el.style.pointerEvents = e > 0.62 ? 'auto' : 'none';
       }
       const renderer = renderers.get(block.key);
-      if (renderer) renderer.render(e, settled || reduced ? 0 : angle);
+      if (renderer) renderer.render(e, settled || reduced ? 0 : cardAngle);
     }
     scheduleWarm(i0, i1);
   }

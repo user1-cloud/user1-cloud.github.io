@@ -3,7 +3,7 @@
   import { t } from '@/i18n';
   import { prefersReducedMotion } from '@/lib/motion';
   import type { TerrainMeshModel } from '@/lib/signal/terrainMesh';
-  import type { BeaconFieldModel } from '@/lib/beacon/field';
+  import type { BeaconAnchor, BeaconFieldModel } from '@/lib/beacon/field';
   import { buildRadioTelescope } from '@/lib/telescope/mesh';
   import {
     ELEVATION_MAX_DEG,
@@ -13,12 +13,14 @@
   import { NoiseField, type NoisePalette } from '@/lib/telescope/noise';
   import {
     BEACON_VIEW,
+    beaconFocusTarget,
     collectEdges,
     createStageRenderer,
     type BeaconScreenPoint,
     type PanelModelKind,
     type RegisteredModel,
     type StageScene,
+    type StageTelemetry,
   } from '@/lib/wireframe/stageRenderer';
   import { PANEL_MODEL_OF, type PanelPageKind, type StagePageConfig } from '@/lib/stageConfig';
   import { GPU_KIND, type GpuModelData } from '@/lib/wireframe/gpuStageData';
@@ -206,11 +208,14 @@
   /** Contour unfold waits until the beacon morph is nearly landed. */
   const BEACON_REVEAL_PROGRESS = 0.72;
   /** Generous magnetic snap range around a beacon (px), scaled down a touch on phones. */
-  const BEACON_SNAP_RADIUS_DESKTOP = 98;
-  const BEACON_SNAP_RADIUS_MOBILE = 64;
+  const BEACON_SNAP_RADIUS_DESKTOP = 150;
+  const BEACON_SNAP_RADIUS_MOBILE = 96;
   /** Subtle pointer-driven camera pan, as a fraction of the viewport. */
-  const BEACON_PARALLAX_X = 0.04;
-  const BEACON_PARALLAX_Y = 0.035;
+  /** Hover pan saturates slightly before the viewport edge (within 10% band). */
+  const BEACON_HOVER_EDGE = 0.8;
+  /** Hover camera ranges (radians, full pointer travel): ±0.12 yaw, ±0.09 tilt. */
+  const BEACON_HOVER_YAW = 0.24;
+  const BEACON_HOVER_ELEV = 0.18;
 
   let root = $state<HTMLElement | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
@@ -415,6 +420,8 @@
     let beaconRevealStarted = true;
     let beaconRevealAt = 0;
     let lastBeaconPoints: BeaconScreenPoint[] = [];
+    let lastBeaconFrame: StageTelemetry['beaconFrame'] = null;
+    let pendingBeaconFocusId: string | null = null;
     /** Pointer state used for magnetic hover and the subtle camera pan. */
     let beaconPointerInside = false;
     let beaconPointerX = 0;
@@ -512,11 +519,21 @@
       ];
     };
 
-    /** Clamp panning so the faded oval island always stays anchored on screen. */
+    /** Pan bounds so the faded oval island always stays anchored on screen.
+        The island is intentionally cropped at 1× (fitW/fitH > 1), which already
+        gives a small pan range; zooming widens it proportionally. */
+    const beaconPanBounds = (zoom: number): [number, number] => {
+      const portrait = window.innerHeight > window.innerWidth * 1.05;
+      const baseW = Math.max(1, portrait ? BEACON_VIEW.portraitFitW : BEACON_VIEW.fitW) * zoom;
+      const baseH = Math.max(1, portrait ? BEACON_VIEW.portraitFitH : BEACON_VIEW.fitH) * zoom;
+      return [
+        BEACON_VIEW.ellipseRx * Math.max(0, 1 - 1 / baseW),
+        BEACON_VIEW.ellipseRz * Math.max(0, 1 - 1 / baseH),
+      ];
+    };
+
     const clampBeaconFocus = (fx: number, fz: number, zoom: number): [number, number] => {
-      const travel = Math.max(0, 1 - 1 / Math.max(1, zoom));
-      const maxX = BEACON_VIEW.ellipseRx * travel;
-      const maxZ = BEACON_VIEW.ellipseRz * travel;
+      const [maxX, maxZ] = beaconPanBounds(zoom);
       return [clamp(fx, -maxX, maxX), clamp(fz, -maxZ, maxZ)];
     };
 
@@ -533,8 +550,53 @@
       return [dxPx * kx * rx + dyPx * ky * fx, dxPx * kx * rz + dyPx * ky * fz];
     };
 
+    /**
+     * Hover pan: map a normalized pointer offset (sx, sy ∈ [-1, 1]) to the full
+     * pan range so the pointer reaching the trigger band puts the camera right
+     * at the map edge, scaling automatically with the current zoom.
+     */
+    const beaconHoverPan = (sx: number, sy: number, zoom: number): [number, number] => {
+      const [maxX, maxZ] = beaconPanBounds(zoom);
+      const az = -28 * DEG;
+      const sinElev = Math.sin(BEACON_VIEW.camElevDeg * DEG);
+      const kx = BEACON_VIEW.refWidth / Math.max(1, window.innerWidth) / zoom;
+      const ky = BEACON_VIEW.refDepth / Math.max(1, window.innerHeight) / zoom;
+      const rx = Math.abs(Math.cos(az));
+      const rz = Math.abs(Math.sin(az));
+      const fx = Math.abs(Math.sin(az) / sinElev);
+      const fz = Math.abs(Math.cos(az) / sinElev);
+      const maxDxPx = Math.min(maxX / Math.max(1e-6, kx * rx), maxZ / Math.max(1e-6, kx * rz));
+      const maxDyPx = Math.min(maxX / Math.max(1e-6, ky * fx), maxZ / Math.max(1e-6, ky * fz));
+      return groundOffset(sx * maxDxPx, sy * maxDyPx, zoom);
+    };
+
     const selectBeacon = (id: string | null) => {
       window.dispatchEvent(new CustomEvent('observatory:select', { detail: { id } }));
+    };
+
+    /** Exact focus target that places the beacon's pylon centre at viewport centre. */
+    const beaconFocusFor = (
+      anchor: BeaconAnchor,
+      zoom: number,
+      yawOffset = 0,
+      elevOffset = 0,
+    ): [number, number] => {
+      const frame = lastBeaconFrame;
+      if (!frame) return clampBeaconFocus(anchor.x, anchor.z, zoom);
+      const midY = (anchor.baseY + anchor.topY) * 0.5;
+      const rawX = frame.centerX + (window.innerWidth * 0.5 - frame.anchorX) / frame.scale;
+      const rawY = frame.centerY + (window.innerHeight * 0.5 - frame.anchorY) / frame.scale;
+      const [fx, fz] = beaconFocusTarget(
+        anchor.x,
+        midY,
+        anchor.z,
+        rawX,
+        rawY,
+        frame.focal,
+        yawOffset,
+        elevOffset,
+      );
+      return clampBeaconFocus(fx, fz, zoom);
     };
 
     /** First activation focuses a beacon; activating the focused one again opens its site. */
@@ -714,13 +776,18 @@
       }
       if (initial) delay = MORPH_DELAY_MS;
 
-      // Mid-flight navigation: resume the morph from the currently rendered
-      // positions (snapshot of the last frame) instead of restarting from the
-      // previous target. The new target is a full model away from the frozen
-      // mid-flight vertices, so keep the full base duration rather than
-      // scaling it by the old transition's remaining progress (which made the
-      // resumed motion visibly faster).
-      if (!initial && transitionActive && progress < 1 && renderer.setSceneFromCurrent(next)) {
+      // Mid-flight navigation, or leaving the beacon survey after panning /
+      // zooming its camera: resume from the currently rendered frame (snapshot
+      // of the last frame) instead of restarting from the previous rest pose.
+      // The frozen snapshot carries the live beacon camera (focus / zoom /
+      // tilt) and contour layer, so the morph visibly departs from what is on
+      // screen. Keep the full base duration rather than scaling by remaining
+      // progress (which made resumed motion visibly faster).
+      if (
+        !initial &&
+        ((transitionActive && progress < 1) || prev.view === 'beacon') &&
+        renderer.setSceneFromCurrent(next)
+      ) {
         activeScene = next;
         activeModelKind = next.model.kind;
         progress = 0;
@@ -941,8 +1008,9 @@
             ? (beaconField.beacons.find((entry) => entry.id === selectedBeacon) ?? null)
             : null;
         const [tx, tz] = anchor
-          ? clampBeaconFocus(anchor.x, anchor.z, BEACON_FOCUS_ZOOM)
+          ? beaconFocusFor(anchor, BEACON_FOCUS_ZOOM)
           : ([0, 0] as const);
+        pendingBeaconFocusId = anchor && !lastBeaconFrame ? selectedBeacon : null;
         beaconFocusTX = tx;
         beaconFocusTZ = tz;
         beaconFocusX = tx;
@@ -1143,13 +1211,21 @@
         progress !== lastRenderProgress;
 
       if (needsRender) {
+        const beaconRenderFocus =
+          pageKind === 'beacon'
+            ? clampBeaconFocus(
+                beaconFocusX + beaconParallaxX,
+                beaconFocusZ + beaconParallaxZ,
+                beaconZoom,
+              )
+            : null;
         const telemetry = renderer.render({
           angle: renderAngle,
           spin: angle + biasAngle,
           homeElevation,
           progress,
-          beaconFocusX: beaconFocusX + beaconParallaxX,
-          beaconFocusZ: beaconFocusZ + beaconParallaxZ,
+          beaconFocusX: beaconRenderFocus ? beaconRenderFocus[0] : beaconFocusX + beaconParallaxX,
+          beaconFocusZ: beaconRenderFocus ? beaconRenderFocus[1] : beaconFocusZ + beaconParallaxZ,
           beaconZoom,
           beaconYaw: reduced ? 0 : beaconYaw,
           beaconElev: reduced ? 0 : beaconElev,
@@ -1166,6 +1242,27 @@
         anchorX = telemetry.anchorX;
         anchorY = telemetry.anchorY;
         lastBeaconPoints = telemetry.beacons;
+        lastBeaconFrame = telemetry.beaconFrame;
+        if (
+          pageKind === 'beacon' &&
+          pendingBeaconFocusId &&
+          pendingBeaconFocusId === selectedBeacon &&
+          lastBeaconFrame &&
+          beaconField
+        ) {
+          const anchor = beaconField.beacons.find((entry) => entry.id === pendingBeaconFocusId);
+          if (anchor) {
+            const zoom = Math.max(BEACON_FOCUS_ZOOM, beaconZoomT);
+            const [fx, fz] = beaconFocusFor(anchor, zoom);
+            beaconFocusTX = fx;
+            beaconFocusTZ = fz;
+            if (prefersReducedMotion()) {
+              beaconFocusX = fx;
+              beaconFocusZ = fz;
+            }
+          }
+          pendingBeaconFocusId = null;
+        }
         forceRender = false;
         lastRenderAngle = renderAngle;
         lastRenderElevation = homeElevation;
@@ -1245,12 +1342,26 @@
         const dy = event.clientY - ay;
         const before = groundOffset(dx, dy, beaconZoomT);
         const after = groundOffset(dx, dy, nextZoom);
-        const [nx, nz] = clampBeaconFocus(
+        let [nx, nz] = clampBeaconFocus(
           beaconFocusTX + before[0] - after[0],
           beaconFocusTZ + before[1] - after[1],
           nextZoom,
         );
         beaconZoomT = nextZoom;
+        // Wheel zoom takes over from hover: clear hover drift, and keep the
+        // focused beacon centered under the new zoom.
+        beaconParallaxTX = 0;
+        beaconParallaxTZ = 0;
+        beaconYawT = 0;
+        beaconElevT = 0;
+        if (selectedBeacon) {
+          const anchor = beaconField?.beacons.find((entry) => entry.id === selectedBeacon);
+          if (anchor) {
+            const [fx, fz] = beaconFocusFor(anchor, nextZoom);
+            nx = fx;
+            nz = fz;
+          }
+        }
         beaconFocusTX = nx;
         beaconFocusTZ = nz;
         if (prefersReducedMotion()) {
@@ -1305,17 +1416,47 @@
         }
         const nx = clamp(event.clientX / Math.max(1, window.innerWidth), 0, 1);
         const ny = clamp(event.clientY / Math.max(1, window.innerHeight), 0, 1);
-        beaconYawT = (nx - 0.5) * 0.09;
-        beaconElevT = (ny - 0.5) * -0.06;
-        // Subtle camera pan: the focus point drifts a couple of percent toward
-        // the pointer, easing in and out alongside the small yaw / tilt.
-        const pan = groundOffset(
-          (nx - 0.5) * window.innerWidth * BEACON_PARALLAX_X,
-          (ny - 0.5) * window.innerHeight * BEACON_PARALLAX_Y,
-          beaconZoomT,
-        );
-        beaconParallaxTX = pan[0];
-        beaconParallaxTZ = pan[1];
+        // Hover-driven camera motion is a 1× (minimum zoom) affordance only.
+        // Once zoomed in, the view is steered by drag / pinch instead.
+        if (beaconZoomT > BEACON_ZOOM_MIN + 0.001) {
+          beaconYawT = 0;
+          beaconElevT = 0;
+          beaconParallaxTX = 0;
+          beaconParallaxTZ = 0;
+          if (selectedBeacon) {
+            const anchor = beaconField?.beacons.find((entry) => entry.id === selectedBeacon);
+            if (anchor) {
+              const [fx, fz] = beaconFocusFor(anchor, beaconZoomT);
+              beaconFocusTX = fx;
+              beaconFocusTZ = fz;
+            }
+          }
+          emitBeaconSnap();
+          wake();
+          return;
+        }
+        beaconYawT = (nx - 0.5) * BEACON_HOVER_YAW;
+        beaconElevT = (ny - 0.5) * -BEACON_HOVER_ELEV;
+        if (selectedBeacon) {
+          // Focused beacon: hover orbits the camera around it, re-solving the
+          // focus target so the pylon stays dead-centre (no parallax drift).
+          beaconParallaxTX = 0;
+          beaconParallaxTZ = 0;
+          const anchor = beaconField?.beacons.find((entry) => entry.id === selectedBeacon);
+          if (anchor) {
+            const [fx, fz] = beaconFocusFor(anchor, beaconZoomT, beaconYawT, beaconElevT);
+            beaconFocusTX = fx;
+            beaconFocusTZ = fz;
+          }
+        } else {
+          // Camera pan: map the pointer across the viewport to the full pan
+          // range; reaching the inner 10% edge band already pins it to the edge.
+          const sx = clamp((nx - 0.5) / (0.5 * BEACON_HOVER_EDGE), -1, 1);
+          const sy = clamp((ny - 0.5) / (0.5 * BEACON_HOVER_EDGE), -1, 1);
+          const pan = beaconHoverPan(sx, sy, beaconZoomT);
+          beaconParallaxTX = pan[0];
+          beaconParallaxTZ = pan[1];
+        }
         emitBeaconSnap();
         wake();
         return;
@@ -1367,6 +1508,23 @@
           beaconDragPointerId = event.pointerId;
           beaconDragStartX = event.clientX;
           beaconDragStartY = event.clientY;
+          // Fold any hover pan into the committed focus and clear the drift so
+          // the drag starts seamlessly from what is currently on screen.
+          const [bx, bz] = clampBeaconFocus(
+            beaconFocusX + beaconParallaxX,
+            beaconFocusZ + beaconParallaxZ,
+            beaconZoom,
+          );
+          beaconFocusX = bx;
+          beaconFocusZ = bz;
+          beaconFocusTX = bx;
+          beaconFocusTZ = bz;
+          beaconParallaxX = 0;
+          beaconParallaxZ = 0;
+          beaconParallaxTX = 0;
+          beaconParallaxTZ = 0;
+          beaconYawT = 0;
+          beaconElevT = 0;
           beaconDragStartFX = beaconFocusTX;
           beaconDragStartFZ = beaconFocusTZ;
           if (canvas) canvas.style.cursor = 'grabbing';
@@ -1545,18 +1703,25 @@
       let tx = 0;
       let tz = 0;
       let targetZoom = BEACON_ZOOM_MIN;
+      pendingBeaconFocusId = null;
       if (rawId && beaconField) {
         const anchor = beaconField.beacons.find((entry) => entry.id === rawId);
         if (anchor) {
           targetZoom = Math.max(BEACON_FOCUS_ZOOM, Math.min(BEACON_ZOOM_MAX, beaconZoomT));
-          const clamped = clampBeaconFocus(anchor.x, anchor.z, targetZoom);
+          const clamped = beaconFocusFor(anchor, targetZoom);
           tx = clamped[0];
           tz = clamped[1];
+          if (!lastBeaconFrame) pendingBeaconFocusId = rawId;
         }
       }
       beaconFocusTX = tx;
       beaconFocusTZ = tz;
       beaconZoomT = targetZoom;
+      // Lock the hover drift while a beacon is focused so it stays centred.
+      beaconParallaxTX = 0;
+      beaconParallaxTZ = 0;
+      beaconYawT = 0;
+      beaconElevT = 0;
       if (prefersReducedMotion()) {
         beaconFocusX = tx;
         beaconFocusZ = tz;

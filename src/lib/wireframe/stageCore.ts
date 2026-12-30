@@ -153,6 +153,15 @@ export interface StageTelemetry {
   progress: number;
   /** Screen positions of beacon emitter tips and pylon bases. */
   beacons: BeaconScreenPoint[];
+  /** Framing of the beacon map for the current frame (used to solve exact focus targets). */
+  beaconFrame: {
+    centerX: number;
+    centerY: number;
+    anchorX: number;
+    anchorY: number;
+    scale: number;
+    focal: number;
+  } | null;
 }
 
 export const DEG = Math.PI / 180;
@@ -473,11 +482,10 @@ export const BEACON_FADE_TABLE = Float32Array.from({ length: BEACON_FADE_BANDS }
   return 1 - t * t * (3 - 2 * t);
 });
 
-/** Shared numbers for the beacon view — Stage uses them for wheel-zoom anchoring. */
-export const BEACON_VIEW = {
+/** Shared numbers for the beacon view — Stage uses them for wheel-zoom anchoring. */export const BEACON_VIEW = {
   camElevDeg: 43,
   targetY: 2.4,
-  anchorX: 0.51,
+  anchorX: 0.5,
   anchorY: 0.5,
   mobileAnchorX: 0.43,
   mobileAnchorY: 0.46,
@@ -486,7 +494,43 @@ export const BEACON_VIEW = {
   ellipseY: 0.12,
   refWidth: 26.4,
   refDepth: 21.2,
+  /** 1× framing: fraction of the viewport the projected oval spans. */
+  fitW: 1.45,
+  fitH: 1.32,
+  portraitFitW: 1.85,
+  portraitFitH: 1.05,
 } as const;
+
+/**
+ * Solve the ground-plane focus (cam look-at x/z, fixed target height) that
+ * projects the world point (x, y, z) onto the camera raw pixel (rawX, rawY).
+ * Used to center a focused beacon exactly, compensating for terrain elevation
+ * and the frame's oval-bbox centre offset.
+ */
+export function beaconFocusTarget(
+  x: number,
+  y: number,
+  z: number,
+  rawX: number,
+  rawY: number,
+  focal: number,
+  yawOffset = 0,
+  elevOffset = 0,
+): [number, number] {
+  const elev = BEACON_VIEW.camElevDeg * DEG + elevOffset;
+  const az = CAM_AZ + yawOffset;
+  const cam = createCamera(elev, BEACON_VIEW.targetY, az, 0, 0);
+  const ax = rawX / focal;
+  const ay = rawY / focal;
+  const dx = cam.fx + ax * cam.rx - ay * cam.ux;
+  const dy = cam.fy - ay * cam.uy;
+  const dz = cam.fz + ax * cam.rz - ay * cam.uz;
+  const t = (y - BEACON_VIEW.targetY - CAM_DIST * Math.sin(elev)) / dy;
+  return [
+    x - CAM_DIST * Math.cos(elev) * Math.sin(az) - t * dx,
+    z - CAM_DIST * Math.cos(elev) * Math.cos(az) - t * dz,
+  ];
+}
 
 /**
  * Class-level framing for `home` and `article`. `panel` pages take their
@@ -545,10 +589,10 @@ const VIEW_SPECS: Record<'home' | 'article' | 'beacon', ViewSpec> = {
       rx: BEACON_VIEW.ellipseRx,
       rz: BEACON_VIEW.ellipseRz,
       y: BEACON_VIEW.ellipseY,
-      fitW: 1.2,
-      fitH: 1.12,
-      portraitFitW: 1.62,
-      portraitFitH: 0.92,
+      fitW: BEACON_VIEW.fitW,
+      fitH: BEACON_VIEW.fitH,
+      portraitFitW: BEACON_VIEW.portraitFitW,
+      portraitFitH: BEACON_VIEW.portraitFitH,
     },
   },
 };
@@ -1651,7 +1695,13 @@ export abstract class StageRendererCore {
     const fromFrame = this.fromFrame;
     const toFrame = this.toFrame;
     if (!from || !to || !fromFrame || !toFrame) {
-      return { anchorX: this.width * 0.6, anchorY: this.height * 0.66, progress: 0, beacons: [] };
+      return {
+        anchorX: this.width * 0.6,
+        anchorY: this.height * 0.66,
+        progress: 0,
+        beacons: [],
+        beaconFrame: null,
+      };
     }
 
     const { width, height } = this;
@@ -2009,7 +2059,23 @@ export abstract class StageRendererCore {
     };
 
     this.endFrame();
-    return { anchorX, anchorY, progress, beacons: this.beaconPoints };
+    return {
+      anchorX,
+      anchorY,
+      progress,
+      beacons: this.beaconPoints,
+      beaconFrame:
+        mapField && mapFrame
+          ? {
+              centerX: mapFrame.centerX,
+              centerY: mapFrame.centerY,
+              anchorX: mapFrame.anchorX,
+              anchorY: mapFrame.anchorY,
+              scale: beaconMapScale,
+              focal,
+            }
+          : null,
+    };
   }
 
   /**
