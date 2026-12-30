@@ -356,7 +356,7 @@
   <canvas
     bind:this={canvas}
     class="stage__canvas"
-    aria-label={t('model.canvasLabel')}
+    aria-hidden="true"
     onpointerdown={(event) => pointerHandlers.down(event)}
     onpointermove={(event) => pointerHandlers.move(event)}
     onpointerup={(event) => pointerHandlers.up(event)}

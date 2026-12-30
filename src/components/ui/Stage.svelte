@@ -78,13 +78,22 @@
   const ELEVATION_SMOOTH_TIME = 0.34;
   /** Home turntable: hard cap on horizontal slew speed, in radians per second. */
   const HOME_MAX_SPIN_SPEED = 0.42;
-  /** Wheel input changes the turntable spin speed by this much per wheel-delta unit (rad/s). */
+  /**
+   * Wheel input — and horizontal mouse travel on the home page — changes the
+   * turntable spin speed by this much per delta / pixel unit (rad/s).
+   */
   const HOME_WHEEL_SPIN_GAIN = 0.0008;
+  /**
+   * Second-order (next) difference of horizontal mouse travel: adds a lead term
+   * proportional to how much the per-event horizontal delta changed
+   * (Δ²x = Δx − Δx_prev), so speeding up / reversing the pointer kicks the spin
+   * target a little harder. Tuned independently from the first-order term.
+   */
+  const HOME_POINTER_ACCEL_GAIN = 0.0004;
+  const HOME_POINTER_ACCEL_STEP = 0.0012;
   /** Drag input changes the turntable spin speed by this much per dragged pixel (rad/s). */
   const HOME_DRAG_SPIN_GAIN = 0.0016;
-  /** Touch drag turns the home dish directly per pixel (rad), so it tracks the finger. */
-  const TOUCH_HOME_ROTATE_GAIN = 0.0075;
-  /** Touch vertical drag tilts the home dish directly per pixel (rad). */
+  /** Touch vertical drag tilts the home dish directly per pixel (rad target). */
   const TOUCH_HOME_TILT_GAIN = 0.0016;
   /** Touch horizontal drag turns panel / article wireframes per pixel (rad). */
   const TOUCH_PANEL_ROTATE_GAIN = 0.008;
@@ -143,7 +152,7 @@
             ? t('stage.theodoliteLabel')
             : activeModelKind === 'terrain'
               ? t('stage.terrainLabel')
-              : t('model.canvasLabel'),
+              : undefined,
   );
 
   const pointerHandlers: {
@@ -458,6 +467,10 @@
     let dragPointerId = -1;
     let lastDragX = 0;
     let lastDragY = 0;
+    /** Last mouse X seen on the home page (drives hover spin via delta travel). */
+    let lastHoverX: number | null = null;
+    /** Previous per-event horizontal delta, for the second-order difference term. */
+    let lastHoverDx = 0;
     /** Window-level touch/pen drag state (works on top of cards and content panels). */
     let touchDragId = -1;
     let touchDragKind: 'home' | 'panel' | null = null;
@@ -468,7 +481,6 @@
     let touchLastTime = 0;
     let touchMoved = false;
     let touchHorizontalLock = false;
-    let touchAngularVelocity = 0;
     let suppressClickUntil = 0;
     /** Screen-space pointer repulsion on the wireframe (canvas-local CSS px). */
     let repelPointerInside = false;
@@ -721,12 +733,16 @@
           homeElevationVelocity = 0;
           pointerDriven = false;
           angularVelocity = 0;
+          lastHoverX = null;
+          lastHoverDx = 0;
         } else if (pageKind === 'home') {
           homeSpin = 0;
           homeSpinTarget = 0;
           dragging = false;
           yaw = 0;
           yawTarget = 0;
+          lastHoverX = null;
+          lastHoverDx = 0;
         }
         if (pageKind === 'beacon' && nextKind !== 'beacon') {
           selectedBeacon = null;
@@ -1055,7 +1071,8 @@
       wake();
     };
 
-    /** Shared wheel / drag input: nudges the commanded spin speed (or steps angle under reduced motion). */
+    /** Shared wheel / drag / horizontal-hover input: nudges the commanded spin speed
+     *  (or steps angle under reduced motion). */
     const applyHomeSpinInput = (speedDelta: number, directAngleDelta: number) => {
       if (prefersReducedMotion()) {
         angle += directAngleDelta;
@@ -1112,6 +1129,26 @@
         homeElevationTarget =
           (ELEVATION_MAX_DEG - (ELEVATION_MAX_DEG - ELEVATION_MIN_DEG) * ny) * DEG;
         pointerDriven = true;
+        // Horizontal travel nudges the same spin-speed target the wheel feeds,
+        // so the dish accelerates / coasts with damping instead of tracking the
+        // pointer position. Skipped while dragging (drag applies its own input).
+        const px = event.clientX;
+        if (lastHoverX !== null && !dragging) {
+          const dx = px - lastHoverX;
+          // Next-order difference: how much this event's horizontal delta differs
+          // from the previous one (pointer acceleration / direction reversal).
+          const ddx = dx - lastHoverDx;
+          lastHoverDx = dx;
+          if (dx !== 0 || ddx !== 0) {
+            applyHomeSpinInput(
+              dx * HOME_WHEEL_SPIN_GAIN + ddx * HOME_POINTER_ACCEL_GAIN,
+              dx * HOME_DIRECT_STEP + ddx * HOME_POINTER_ACCEL_STEP,
+            );
+          }
+        } else {
+          lastHoverDx = 0;
+        }
+        lastHoverX = px;
         wake();
       } else {
         const nx = clamp(event.clientX / Math.max(1, window.innerWidth), 0, 1);
@@ -1357,9 +1394,10 @@
     };
 
     /**
-     * Window-level touch / pen drag: directly turns the home dish (horizontal =
-     * turntable, vertical = elevation) and turns the ambient wireframe on
-     * panel / article pages. Vertical swipes on scrollable content pages are
+     * Window-level touch / pen drag: on the home page horizontal travel feeds the
+     * shared spin-speed target (same easing / damping as the wheel) and vertical
+     * travel steers the elevation target smoothly; on panel / article pages it
+     * turns the ambient wireframe. Vertical swipes on scrollable content pages are
      * left untouched so page scrolling still works.
      */
     const resetTouchDrag = () => {
@@ -1367,7 +1405,6 @@
       touchDragKind = null;
       touchMoved = false;
       touchHorizontalLock = false;
-      touchAngularVelocity = 0;
     };
 
     const onTouchDragDown = (event: PointerEvent) => {
@@ -1390,7 +1427,6 @@
       touchLastTime = performance.now();
       touchMoved = false;
       touchHorizontalLock = false;
-      touchAngularVelocity = 0;
     };
 
     const onTouchDragMove = (event: PointerEvent) => {
@@ -1411,21 +1447,16 @@
       if (touchDragKind === 'home') {
         touchLastX = event.clientX;
         touchLastY = event.clientY;
-        const dt = Math.max(8, now - touchLastTime) / 1000;
         touchLastTime = now;
         pointerDriven = true;
-        homeSpin = 0;
-        homeSpinTarget = 0;
-        homeElevationVelocity = 0;
-        angle += dx * TOUCH_HOME_ROTATE_GAIN;
-        homeElevationTarget = clamp(
-          homeElevationTarget - dy * TOUCH_HOME_TILT_GAIN,
-          ELEVATION_MIN_DEG * DEG,
-          ELEVATION_MAX_DEG * DEG,
-        );
-        homeElevation = homeElevationTarget;
-        touchAngularVelocity =
-          touchAngularVelocity * 0.5 + ((dx * TOUCH_HOME_ROTATE_GAIN) / dt) * 0.5;
+        if (dx !== 0) applyHomeSpinInput(dx * HOME_DRAG_SPIN_GAIN, dx * HOME_DRAG_DIRECT_STEP);
+        if (dy !== 0) {
+          homeElevationTarget = clamp(
+            homeElevationTarget - dy * TOUCH_HOME_TILT_GAIN,
+            ELEVATION_MIN_DEG * DEG,
+            ELEVATION_MAX_DEG * DEG,
+          );
+        }
         wake();
         return;
       }
@@ -1451,17 +1482,10 @@
 
     const onTouchDragUp = (event: PointerEvent) => {
       if (event.pointerId !== touchDragId) return;
-      const kind = touchDragKind;
       const moved = touchMoved;
-      const angularVelocity = touchAngularVelocity;
       resetTouchDrag();
       if (!moved) return;
       suppressClickUntil = performance.now() + 420;
-      if (kind === 'home') {
-        homeSpin = prefersReducedMotion()
-          ? 0
-          : clamp(angularVelocity * 0.55, -HOME_MAX_SPIN_SPEED, HOME_MAX_SPIN_SPEED);
-      }
       wake();
     };
 
@@ -1477,12 +1501,16 @@
       if (event.pointerType === 'touch') return;
       if (event.relatedTarget) return;
       repelPointerInside = false;
+      lastHoverX = null;
+      lastHoverDx = 0;
       if (pageKind === 'beacon') clearBeaconHover();
       wake();
     };
 
     const onWindowBlur = () => {
       repelPointerInside = false;
+      lastHoverX = null;
+      lastHoverDx = 0;
       if (pageKind === 'beacon') clearBeaconHover();
       wake();
     };
@@ -1574,6 +1602,7 @@
     class="stage__canvas"
     data-lenis-prevent
     aria-label={canvasLabel}
+    aria-hidden={canvasLabel ? undefined : 'true'}
     onpointerdown={(event) => pointerHandlers.down(event)}
     onpointermove={(event) => pointerHandlers.move(event)}
     onpointerup={(event) => pointerHandlers.up(event)}

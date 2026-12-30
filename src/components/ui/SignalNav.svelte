@@ -2,7 +2,33 @@
   import { onMount } from 'svelte';
   import { t, type MessageKey } from '@/i18n';
   import { hydrateUi, ui } from '@/state/ui.svelte';
+  import { scrollToHashTarget, writeHash } from '@/lib/hashNav';
   import Icon from './Icon.svelte';
+
+  const handleItemClick = (event: MouseEvent, item: SignalNavItem) => {
+    closeMobile();
+    // Modified clicks keep native anchor behaviour (open in new tab, etc.).
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+
+    if (selectable) {
+      event.preventDefault();
+      event.stopPropagation();
+      window.dispatchEvent(new CustomEvent('observatory:select', { detail: { id: item.id } }));
+      writeHash(item.id);
+      return;
+    }
+
+    if (!item.href.startsWith('#')) return;
+    // Article reader intercepts its own rail clicks (nested Lenis + hash sync).
+    if (document.querySelector('[data-article-reader]')) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    writeHash(item.id);
+    scrollToHashTarget(item.id, true);
+  };
 
   interface SignalNavItem {
     id: string;
@@ -210,17 +236,7 @@
                   : 'location'
               : undefined}
             style={`--w: ${item.id === activeId ? 1 : clampWeight(item.weight)}`}
-            onclick={(event) => {
-              if (!selectable) {
-                closeMobile();
-                return;
-              }
-              event.preventDefault();
-              window.dispatchEvent(
-                new CustomEvent('observatory:select', { detail: { id: item.id } }),
-              );
-              closeMobile();
-            }}
+            onclick={(event) => handleItemClick(event, item)}
           >
             {#if display === 'title'}
               <span class="signal-nav__title">{itemText(item)}</span>

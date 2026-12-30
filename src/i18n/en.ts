@@ -22,7 +22,6 @@ export const en: Record<MessageKey, string> = {
   'records.metaDescription':
     'The five most recent records from Static Void Observatory. Earlier entries live in the archive.',
   'records.title': 'Recent Records',
-  'records.all': 'All records',
   'records.statCount': 'RECORDS',
   'records.statLatest': 'LATEST RECORD',
   'records.recentAria': 'The five most recent records',
@@ -37,7 +36,6 @@ export const en: Record<MessageKey, string> = {
   'archive.metaDescription':
     'Every record from Static Void Observatory, archived in chronological order, each with its own signal terrain.',
   'archive.title': 'Record Archive',
-  'archive.back': 'Recent Records',
   'archive.statCount': 'RECORDS',
   'archive.statYears': 'YEARS',
   'archive.statLatest': 'LATEST RECORD',
@@ -121,8 +119,6 @@ export const en: Record<MessageKey, string> = {
   'model.exported': 'Exported OBJ containing vertices and triangular faces only',
   'model.scrollHint': 'SCROLL TO SLEW · DAMPED AZ / EL',
   'model.progress': 'Telescope slew progress',
-  'model.canvasLabel':
-    'Wireframe 3D radio telescope showing only vertices and triangle edges. Scroll the wheel to rotate it endlessly, or drag sideways.',
   'stage.recorderLabel': 'Wireframe 3D open-reel tape recorder with two slowly turning reels.',
   'stage.cassetteLabel': 'Wireframe 3D cassette.',
   'stage.theodoliteLabel':

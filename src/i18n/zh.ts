@@ -25,7 +25,6 @@ export const zh = {
   'records.metaTitle': '最近记录 · 静态空洞的观测站',
   'records.metaDescription': '静态空洞观测站的最近记录：最新五条信号。更早的全部记录收在归档页中。',
   'records.title': '最近记录',
-  'records.all': '全部记录',
   'records.statCount': '记录',
   'records.statLatest': '最新一次记录',
   'records.recentAria': '最近的五条记录',
@@ -41,7 +40,6 @@ export const zh = {
   'archive.metaDescription':
     '静态空洞观测站的全部记录：按时间顺序归档的观测日志，每条记录的文本都被换算成一张独一无二的信号地形。',
   'archive.title': '记录归档',
-  'archive.back': '最近记录',
   'archive.statCount': '记录',
   'archive.statYears': '年份',
   'archive.statLatest': '最新一次记录',
@@ -129,8 +127,6 @@ export const zh = {
   'model.exported': '已导出纯顶点与三角面的 OBJ 模型',
   'model.scrollHint': '滚轮滑动 · 平滑驱动方位与俯仰',
   'model.progress': '望远镜转动进程',
-  'model.canvasLabel':
-    'RT-65 射电望远镜三维线框模型，只显示顶点和三角形棱线。滚动滚轮可让它无限旋转，左右拖动也能转动。',
   'stage.recorderLabel': '开盘式磁带记录仪三维线框模型，两个卷盘缓慢转动。',
   'stage.cassetteLabel': '磁带三维线框模型。',
   'stage.theodoliteLabel': '经纬仪三维线框模型：架在三脚架上的仪器缓慢水平转动，望远镜上下俯仰。',

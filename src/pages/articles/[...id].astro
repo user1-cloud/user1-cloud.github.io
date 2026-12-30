@@ -229,6 +229,7 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
 
 <script>
     import Lenis from 'lenis';
+    import { readHashId, writeHash } from '@/lib/hashNav';
     import { zh } from '@/i18n/zh';
     import { en } from '@/i18n/en';
     import type { MessageKey } from '@/i18n/zh';
@@ -360,6 +361,22 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
           force: true,
         });
       };
+      const jumpToElement = (element: HTMLElement) => {
+        syncLenisToDom();
+        lenis.scrollTo(element, { immediate: true, force: true });
+        updateScrollState();
+      };
+      const applyLocationHash = (smooth: boolean) => {
+        const id = readHashId();
+        if (!id) {
+          if (smooth) backToHero();
+          return;
+        }
+        const target = document.getElementById(id);
+        if (!target || !reader.contains(target)) return;
+        if (smooth) scrollToElement(target);
+        else jumpToElement(target);
+      };
 
       const controller = new AbortController();
       const { signal } = controller;
@@ -409,7 +426,10 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
             event.stopPropagation();
             const next = Number(goto.dataset.readerGoto ?? '0');
             const heading = headings[next - 1];
-            if (heading) scrollToElement(heading);
+            if (heading) {
+              writeHash(heading.id);
+              scrollToElement(heading);
+            }
             return;
           }
 
@@ -437,7 +457,19 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
           event.preventDefault();
           event.stopPropagation();
           const element = document.getElementById(decodeURIComponent(href.slice(1)));
-          if (element && reader.contains(element)) scrollToElement(element);
+          if (element && reader.contains(element)) {
+            writeHash(element.id);
+            scrollToElement(element);
+          }
+        },
+        { signal },
+      );
+
+      // Mirror browser history / manual hash changes onto the reader scroller.
+      window.addEventListener(
+        'hashchange',
+        () => {
+          applyLocationHash(true);
         },
         { signal },
       );
@@ -636,6 +668,7 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
       };
       reader.addEventListener('scroll', scheduleScrollState, { passive: true, signal });
       updateScrollState();
+      if (window.location.hash) applyLocationHash(false);
 
       reader.dataset.readerReady = '1';
     }
