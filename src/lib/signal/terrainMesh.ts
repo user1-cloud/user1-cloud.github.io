@@ -13,9 +13,12 @@
  *   edges     = grid edges + 1 diagonal per cell   (all unique)
  *
  * Default lattice is 65 × 101 = 6,565 vertices — exactly the RT-65
- * telescope's vertex count (`buildRadioTelescope().vertexCount`), so the
- * telescope → terrain morph needs no padding on either side: every vertex
- * can be paired one-to-one.
+ * telescope's vertex count (`buildRadioTelescope().vertexCount`), so for the
+ * article-page `MorphRenderer` (which pairs equal-count meshes) the telescope
+ * → terrain morph needs no padding on either side: every vertex can be paired
+ * one-to-one. This 1:1 premise belongs to that renderer only; the site-wide
+ * background Stage morph pairs arbitrary vertex counts through `stageCore`'s
+ * dynamic slot mapping (many-to-one / one-to-many).
  */
 
 import type { MeshData } from '../telescope/mesh';

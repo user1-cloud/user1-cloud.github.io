@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { t, type MessageKey } from '@/i18n';
   import { hydrateUi, ui } from '@/state/ui.svelte';
-  import { scrollToHashTarget, writeHash } from '@/lib/hashNav';
+  import { readHashId, scrollToHashTarget, writeHash } from '@/lib/hashNav';
   import Icon from './Icon.svelte';
 
   const handleItemClick = (event: MouseEvent, item: SignalNavItem) => {
@@ -135,6 +135,15 @@
 
   onMount(() => {
     if (!selectable) return;
+    // Deep links such as `#sort-updated` start with the matching item selected;
+// otherwise fall back to the item flagged `active` (if the page offers one).
+    const initial = readHashId();
+    if (initial && items.some((item) => item.id === initial)) {
+      selectedId = initial;
+    } else {
+      const fallback = items.find((item) => item.active)?.id;
+      if (fallback) selectedId = fallback;
+    }
     const onSelect = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: string | null } | undefined>).detail;
       selectedId = detail && typeof detail.id === 'string' ? detail.id : null;

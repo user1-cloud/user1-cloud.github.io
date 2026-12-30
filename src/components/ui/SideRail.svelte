@@ -56,7 +56,7 @@
     { id: 'observe', key: 'nav.observe', icon: 'target', href: '/' },
     { id: 'articles', key: 'nav.articles', icon: 'record', href: '/articles/' },
     { id: 'archive', key: 'nav.archive', icon: 'stack', href: '/articles/archive/' },
-    { id: 'about', key: 'nav.about', icon: 'station', href: '/about/' },
+    { id: 'about', key: 'nav.about', icon: 'about', href: '/about/' },
     { id: 'beacon', key: 'nav.beacon', icon: 'beacon', href: '/beacon/' },
   ];
 

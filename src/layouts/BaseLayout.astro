@@ -6,6 +6,7 @@ import '@/styles/glass.css';
 import '@/styles/shell.css';
 import SkipLink from '@/components/ui/SkipLink.svelte';
 import PageI18n from '@/components/ui/PageI18n.svelte';
+import BootLoader from '@/components/ui/BootLoader.svelte';
 import Stage from '@/components/ui/Stage.svelte';
 import SideRail from '@/components/ui/SideRail.svelte';
 import SignalNav from '@/components/ui/SignalNav.svelte';
@@ -157,6 +158,24 @@ const pageClass = pageClassOf(stage);
         var isEnglish = applyPrefs(d);
         if (isEnglish) applyDocMeta(document, d, true);
 
+        /* Direct-load boot layer: show it before first paint (once per document).
+           In-site soft navigations keep the document, so they never show it. */
+        if (!window.__observatoryBootInline) {
+          window.__observatoryBootInline = true;
+          d.classList.add('is-booting');
+          window.setTimeout(function () {
+            if (d.classList.contains('is-booting')) {
+              d.classList.remove('is-booting', 'is-exiting', 'is-boot-revealing');
+              d.classList.add('is-booted');
+              /* Tell the boot controller (if mounted) to release its input lock,
+                 so a click right after the fallback reveal is never swallowed. */
+              try {
+                window.dispatchEvent(new CustomEvent('observatory:boot-fallback'));
+              } catch (e) {}
+            }
+          }, 3600);
+        }
+
         /* `anim-fallback` turns off every entrance "hidden" state:
            - for people who asked for reduced motion (final state immediately)
            - if the islands never hydrate (content must never stay invisible) */
@@ -179,6 +198,7 @@ const pageClass = pageClassOf(stage);
           var nextRoot = nextDoc.documentElement;
           var english = applyPrefs(nextRoot);
           if (english) applyDocMeta(nextDoc, nextRoot, true);
+          if (d.classList.contains('is-booted')) nextRoot.classList.add('is-booted');
         });
       })();
     </script>
@@ -187,6 +207,7 @@ const pageClass = pageClassOf(stage);
   <body data-page-class={pageClass}>
     <SkipLink client:load />
     <PageI18n client:load />
+    <BootLoader client:load transition:persist="site-boot" />
 
     <!-- Shared shell — mounted once per page, persisted across navigations:
          Stage backdrop, left rail, right SignalNav (non-home), custom cursor,
@@ -204,9 +225,13 @@ const pageClass = pageClassOf(stage);
     <script>
       import { initSiteSmoothScroll } from '@/lib/smoothScroll';
       import { initHashNavigation } from '@/lib/hashNav';
+      import { initPageSwitch } from '@/lib/pageSwitch';
+      import { initGlassGlow } from '@/lib/glassGlow';
 
       initSiteSmoothScroll();
       initHashNavigation();
+      initPageSwitch();
+      initGlassGlow();
     </script>
   </body>
 </html>

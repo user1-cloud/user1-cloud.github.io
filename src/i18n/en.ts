@@ -6,6 +6,7 @@ export const en: Record<MessageKey, string> = {
   'meta.title': 'Static Void Observatory',
   'meta.description':
     'Static Void Observatory — an instrument-like blog interface built from rounded corners, frosted glass, greys and a single international klein blue. Astro 7 + Svelte 5 islands UI kit.',
+  'boot.loading': 'Loading',
 
   'nav.observe': 'OBSERVE',
   'nav.articles': 'RECORDS',
@@ -43,6 +44,39 @@ export const en: Record<MessageKey, string> = {
   'archive.timelineAria': 'All records in chronological order',
   'archive.emptyBefore': 'No records in the archive yet. Add a Markdown file under ',
   'archive.emptyAfter': ' and it will appear here.',
+  'archive.viewLabel': 'TIMELINE VIEW',
+
+  'index.metaTitle': 'Record Index · Static Void Observatory',
+  'index.metaDescription':
+    'The record index of Static Void Observatory: off the timeline, every record faceted by category, tag and year, then sorted by date, revision or reading time.',
+  'index.title': 'Record Index',
+  'index.statCount': 'RECORDS',
+  'index.statCategories': 'CATEGORIES',
+  'index.statTags': 'TAGS',
+  'index.toArchive': 'TIMELINE ARCHIVE',
+  'index.toIndex': 'RECORD INDEX',
+  'index.viewLabel': 'FILTER VIEW',
+  'index.navLabel': 'Choose how records are sorted',
+  'index.navCaption': 'SORT',
+  'index.sortLatest': 'Newest first',
+  'index.sortEarliest': 'Earliest first',
+  'index.sortUpdated': 'Recently revised',
+  'index.sortShortest': 'Quickest read',
+  'index.sortLongest': 'Longest read',
+  'index.filterCategory': 'CATEGORY',
+  'index.filterSubcategory': 'SUBCATEGORY',
+  'index.filterTag': 'TAGS',
+  'index.filterYear': 'YEAR',
+  'index.all': 'All',
+  'index.reset': 'Clear filters',
+  'index.count': 'Showing {shown} of {total}',
+  'index.listAria': 'Filtered and sorted records',
+  'index.toolsAria': 'Filter facets',
+  'index.emptyTitle': 'No matching records',
+  'index.emptyHint': 'Drop a filter or two, or clear them all and start over.',
+  'index.revised': 'REVISED',
+  'index.revisedOn': 'Revised {date}',
+  'index.reading': '{minutes} min read',
 
   'about.metaTitle': 'About · Static Void Observatory',
   'about.metaDescription':
@@ -121,6 +155,8 @@ export const en: Record<MessageKey, string> = {
   'model.progress': 'Telescope slew progress',
   'stage.recorderLabel': 'Wireframe 3D open-reel tape recorder with two slowly turning reels.',
   'stage.cassetteLabel': 'Wireframe 3D cassette.',
+  'stage.calabiLabel':
+    'Wireframe 3D Calabi–Yau quintic slice: a triangulated manifold slowly turning as its projection swings through the fourth dimension.',
   'stage.theodoliteLabel':
     'Wireframe 3D theodolite on a tripod, slowly panning and nodding its telescope.',
   'stage.terrainLabel': 'Wireframe 3D signal terrain showing only vertices and triangle edges.',

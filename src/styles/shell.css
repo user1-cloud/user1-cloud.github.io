@@ -216,6 +216,43 @@ button.pill-btn:active {
   white-space: nowrap;
 }
 
+/* ── Clickable tag chip: same bevel material as .pill-chip, with a button's
+   affordance (hover lift, press squish, keyboard focus ring). Links that jump
+   to the record index filtered by the tag carry `.pill-chip--action`. ── */
+a.pill-chip--action,
+button.pill-chip--action {
+  cursor: pointer;
+  text-decoration: none;
+  transition:
+    color var(--dur-quick) var(--ease-out-quart),
+    border-color var(--dur-quick) var(--ease-out-quart),
+    background-color var(--dur-quick) var(--ease-out-quart),
+    box-shadow var(--dur-quick) var(--ease-out-quart),
+    transform var(--dur-quick) var(--ease-out-quart);
+}
+
+a.pill-chip--action:active,
+button.pill-chip--action:active {
+  transform: translateY(0.5px) scale(0.96);
+  transition-duration: var(--dur-press);
+}
+
+a.pill-chip--action:focus-visible,
+button.pill-chip--action:focus-visible {
+  outline-offset: 1px;
+  border-radius: var(--radius-pill);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  a.pill-chip--action:hover,
+  a.pill-chip--action:focus-visible,
+  button.pill-chip--action:hover,
+  button.pill-chip--action:focus-visible {
+    border-color: color-mix(in oklab, var(--color-klein-500) 34%, transparent);
+    color: var(--color-klein-600);
+  }
+}
+
 .page-stats {
   display: flex;
   flex-wrap: wrap;
@@ -274,5 +311,95 @@ button.pill-btn:active {
 
   .page-pill {
     padding: 7px 11px;
+  }
+}
+/* ============================================================================
+   Boot layer, page switch & content enter/leave (see 加载页逻辑方案.md v3)
+   ========================================================================== */
+
+/* While the direct-load boot layer covers the viewport: lock scroll and hold
+   every page CSS animation at its start so entrance choreography begins only
+   when the loader exits. `is-boot-revealing` (set by BootLoader when the exit
+   choreography enters its fade-out/settle phase) releases the pause while the
+   veil is still fading, so entrance animations are already playing by the time
+   the loader is gone — no "page visible, then pauses, then animates" gap. */
+html.is-booting,
+html.is-booting body {
+  overflow: hidden;
+}
+
+html.is-booting:not(.is-boot-revealing) :not(.boot, .boot *) {
+  animation-play-state: paused !important;
+}
+
+/* Fallback page content fade (used when no role switch applies). */
+html.is-content-leaving .page-shell,
+html.is-content-leaving .beacon-shell,
+html.is-content-leaving .reader-shell,
+html.is-content-leaving .hero,
+html.is-content-leaving .signals,
+html.is-content-leaving .signal-nav {
+  opacity: 0;
+  transition: opacity 150ms var(--ease-in-quart);
+}
+
+html.is-content-entering .page-shell,
+html.is-content-entering .beacon-shell,
+html.is-content-entering .reader-shell,
+html.is-content-entering .hero,
+html.is-content-entering .signals,
+html.is-content-entering .signal-nav {
+  opacity: 0;
+  transition: opacity 280ms var(--ease-out-quart);
+}
+
+/* Title role switch: Klein-blue slab that covers left -> right, is held across
+   the swap, then wipes off to the right revealing the new title. */
+.switch-slab {
+  position: fixed;
+  z-index: var(--z-switch);
+  pointer-events: none;
+  background-color: var(--color-klein-500);
+  border-radius: 2px;
+  will-change: clip-path;
+}
+
+/* While the new title is being wiped in, hold its usual entrance animation so
+   the slab geometry stays aligned (the flicker then plays right after). */
+html.is-switch-revealing [data-switch='page-title']:not(.is-switching-flicker) {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+/* A title that was just swapped keeps its final state permanently, so the
+   ordinary entrance animation (page-rise) never replays after the switch. */
+html.js [data-switch='page-title'].is-switch-replaced:not(.is-switching-flicker) {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+/* Short signal flicker on the freshly revealed title. */
+html.js:not(.anim-fallback) [data-switch='page-title'].is-switching-flicker {
+  animation: title-flicker 230ms linear both !important;
+}
+
+@keyframes title-flicker {
+  0% {
+    opacity: 1;
+  }
+  14% {
+    opacity: 0.55;
+  }
+  34% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.8;
+  }
+  68%,
+  100% {
+    opacity: 1;
   }
 }

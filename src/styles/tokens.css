@@ -49,6 +49,9 @@
   --color-glass-body: color-mix(in oklab, var(--color-panel) 66%, transparent);
   --glass-surface: blur(32px) saturate(160%);
   --glass-body: blur(44px) saturate(170%);
+  /* 悬浮光斑：跟随指针的克莱因蓝径向光，越近指针越蓝 */
+  --color-glass-glow: color-mix(in oklab, var(--color-klein-500) 24%, transparent);
+  --glass-glow-size: 220px;
   --shadow-glass:
     0 1px 2px color-mix(in oklab, var(--color-ink) 6%, transparent),
     0 12px 28px -12px color-mix(in oklab, var(--color-ink) 18%, transparent),
@@ -154,6 +157,8 @@
   --z-drawer: 60;
   --z-toast: 70;
   --z-skip: 80;
+  --z-switch: 85;
+  --z-boot: 90;
 }
 
 /* ── 深色「void」主题：只重映射角色 token，组件零改动 ── */
@@ -181,6 +186,7 @@
   --color-glass-panel: color-mix(in oklab, var(--color-panel) 62%, transparent);
   --color-glass-surface: color-mix(in oklab, var(--color-panel) 20%, transparent);
   --color-glass-body: color-mix(in oklab, var(--color-panel) 78%, transparent);
+  --color-glass-glow: color-mix(in oklab, var(--color-klein-500) 16%, transparent);
   --shadow-glass:
     0 1px 2px color-mix(in oklab, #05060a 50%, transparent),
     0 14px 32px -12px color-mix(in oklab, #05060a 70%, transparent),

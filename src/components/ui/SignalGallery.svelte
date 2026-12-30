@@ -3,7 +3,8 @@
   import type { SignalArticle } from '@/content/signalArticles';
   import { t } from '@/i18n';
   import { prefersReducedMotion } from '@/lib/motion';
-  import { getSignalTerrain, type TerrainResult } from '@/lib/signal/terrain';
+  import type { TerrainResult } from '@/lib/signal/terrain';
+  import { peekSignalTerrain, prefetchSignalTerrain } from '@/lib/signal/terrainClient';
   import { STAGE_ANCHOR_X } from '@/lib/telescope/renderer';
   import { hydrateUi, ui } from '@/state/ui.svelte';
   import Icon from './Icon.svelte';
@@ -162,6 +163,32 @@
   let wheelAngle = 0;
   let warmKey = '';
   let warmTimers: number[] = [];
+
+  /* ── Boot content gate ────────────────────────────────────────────────────
+     Home declares [data-boot-content] so the boot controller waits for this
+     page's first-screen work. All terrain synthesis (first cards + warm-up of
+     the next cycle) runs in the terrain Worker during the loader phase; once
+     every tracked task settles we emit `observatory:content-ready`. Nothing
+     heavy is left on the main thread when the loader exits. */
+  let bootReadySent = false;
+  let bootPending = new Set<Promise<unknown>>();
+
+  function checkBootReady(): void {
+    if (bootReadySent || bootPending.size > 0) return;
+    bootReadySent = true;
+    (window as unknown as { __observatoryContentReady?: boolean }).__observatoryContentReady = true;
+    window.dispatchEvent(new CustomEvent('observatory:content-ready', { detail: { page: 'home' } }));
+  }
+
+  function trackBootWork(task: Promise<unknown>): void {
+    if (bootReadySent) return;
+    bootPending.add(task);
+    const done = () => {
+      bootPending.delete(task);
+      checkBootReady();
+    };
+    task.then(done, done);
+  }
 
   const elements = new Map<string, HTMLElement>();
   const renderers = new Map<string, CardRenderer>();
@@ -652,21 +679,47 @@
       canvas.style.height = `${ch}px`;
 
       const dims = terrainDims(w + OVER * 2, h);
-      const terrain = getSignalTerrain(article, dims);
-      tw = terrain.width;
-      th = terrain.height;
-      base.width = tw;
-      base.height = th;
-      if (baseCtx) {
-        baseCtx.putImageData(new ImageData(new Uint8ClampedArray(terrain.pixels), tw, th), 0, 0);
+      const commit = (terrain: TerrainResult): void => {
+        tw = terrain.width;
+        th = terrain.height;
+        base.width = tw;
+        base.height = th;
+        if (baseCtx) {
+          baseCtx.putImageData(new ImageData(new Uint8ClampedArray(terrain.pixels), tw, th), 0, 0);
+        }
+        readColors();
+        swatches = buildSwatches(terrain, article, cell);
+        drawnKey = '';
+      };
+      const cached = peekSignalTerrain(article, dims);
+      if (cached) {
+        commit(cached);
+      } else {
+        // Worker still computing (or cache evicted): draw nothing until it lands,
+        // then commit and repaint on the next animation frame.
+        tw = 0;
+        th = 0;
+        base.width = 0;
+        base.height = 0;
+        swatches = [];
+        drawnKey = '';
+        const requestKey = nextKey;
+        const task = prefetchSignalTerrain(article, dims)
+          .then((terrain) => {
+            if (key !== requestKey) return;
+            commit(terrain);
+            scheduleApply();
+          })
+          .catch(() => {
+            /* keep the placeholder; boot gate still settles */
+          });
+        trackBootWork(task);
       }
-      readColors();
-      swatches = buildSwatches(terrain, article, cell);
-      drawnKey = '';
     };
 
     /** Terrain drawn in horizontal bands whose x-offset ripples; amplitude decays as e → 1. */
     const drawTerrain = (C: CanvasRenderingContext2D, e: number, angle: number): void => {
+      if (tw <= 0 || th <= 0) return;
       const band = 6;
       const amp = 1 - smoothstep(0.56, 1, e);
       const flick = Math.floor(angle * 9);
@@ -758,16 +811,18 @@
       ctx.clearRect(0, 0, cw, ch);
 
       if (settled) {
-        ctx.save();
-        clipCard(ctx);
-        ctx.drawImage(base, 0, 0, tw, th, originX(), pad, spanW(), h);
-        ctx.restore();
+        if (tw > 0 && th > 0) {
+          ctx.save();
+          clipCard(ctx);
+          ctx.drawImage(base, 0, 0, tw, th, originX(), pad, spanW(), h);
+          ctx.restore();
+        }
         return;
       }
 
       const scanS = smoothstep(0.48, 0.96, e);
       const terrainAlpha = smoothstep(0.5, 0.94, e);
-      if (terrainAlpha > 0.01) {
+      if (terrainAlpha > 0.01 && tw > 0 && th > 0) {
         ctx.save();
         ctx.globalAlpha = terrainAlpha;
         clipCard(ctx);
@@ -858,14 +913,17 @@
     });
   }
 
-  /** Pre-compute the next cycle's terrain while idle so the swap never hitches. */
+  /**
+   * Pre-compute the next cycle's terrain while idle so the swap never hitches.
+   * Runs in the terrain Worker (zero main-thread blocking) and is started right
+   * away during the boot phase — the old 1100/1550 ms main-thread timers landed
+   * smack in the middle of the loader exit choreography and dropped its frames.
+   */
   function scheduleWarm(i0: number, i1: number): void {
     if (reduced || !geoNow || blocks.length < 2) return;
     const key = `${i0},${i1}|${lastGeoKey}`;
     if (key === warmKey) return;
     warmKey = key;
-    for (const timer of warmTimers) window.clearTimeout(timer);
-    warmTimers = [];
     const geo = geoNow;
     const idxs = [i0, i1];
     for (let slot = 0; slot < 2; slot += 1) {
@@ -874,13 +932,8 @@
       const rect = rectOf(spot, slot, geo);
       const article = articleFor(slot, nextIndex);
       const dims = terrainDims(rect.w, rect.h);
-      const timer = window.setTimeout(
-        () => {
-          getSignalTerrain(article, dims);
-        },
-        1100 + slot * 450,
-      );
-      warmTimers.push(timer);
+      const task = prefetchSignalTerrain(article, dims).catch(() => {});
+      trackBootWork(task);
     }
   }
 
@@ -960,6 +1013,9 @@
     wheelAngle = Number.isFinite(initialSpin) ? initialSpin : 0;
 
     layoutAll();
+    // If nothing needed prefetching (all terrain already cached, or no cards),
+    // release the boot content gate right away instead of waiting for maxWait.
+    queueMicrotask(checkBootReady);
 
     const resizeObserver = new ResizeObserver(scheduleLayout);
     resizeObserver.observe(hostEl);
@@ -996,7 +1052,7 @@
   });
 </script>
 
-<div class="signals" id="signals" bind:this={hostEl}>
+<div class="signals" id="signals" bind:this={hostEl} data-boot-content="home">
   {#each blocks as block (block.key)}
     <a
       class={['signal-block', block.slot === 0 ? 'signal-block--lead' : 'signal-block--minor']}

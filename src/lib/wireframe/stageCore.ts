@@ -22,13 +22,15 @@ import { transformDishPoint } from '../telescope/mesh';
 import type { TelescopePalette } from '../telescope/renderer';
 import type { TerrainMeshModel } from '../signal/terrainMesh';
 import type { BeaconFieldModel } from '../beacon/field';
+import { GPU_KIND, type GpuModelData } from './gpuStageData';
 
 export type StageView = 'home' | 'panel' | 'article' | 'beacon';
-export type PanelModelKind = 'recorder' | 'cassette' | 'theodolite';
+export type PanelModelKind = 'recorder' | 'cassette' | 'calabi' | 'theodolite';
 export type StageModel =
   | { kind: 'telescope' }
   | { kind: 'recorder' }
   | { kind: 'cassette' }
+  | { kind: 'calabi' }
   | { kind: 'theodolite' }
   | { kind: 'terrain'; terrain: TerrainMeshModel }
   | { kind: 'beacon'; field: BeaconFieldModel };
@@ -37,8 +39,67 @@ export type StageModel =
 export interface RegisteredModel {
   readonly count: number;
   readonly rest: Float32Array;
+  /** Optional raw local-space data for the WebGL2 vertex-shader morph path. */
+  readonly gpu?: GpuModelData;
   edges(): Uint32Array;
   write(azimuth: number, pitch: number, angle: number, spin: number, out: Float32Array): void;
+}
+
+/**
+ * Per-frame inputs needed by the WebGL2 vertex-shader morph path. The CPU
+ * still owns pairing, camera framing, easing parameters and edge tables; the
+ * GPU evaluates pose → morph → projection for every vertex.
+ */
+export interface StageGpuFrame {
+  from: StageScene;
+  to: StageScene;
+  snapshot: boolean;
+  progress: number;
+  angle: number;
+  spin: number;
+  azimuth: number;
+  /** Pitch passed to the model pose writers (negative dish elevation). */
+  pitch: number;
+  cam: CameraBasis;
+  focal: number;
+  scale: number;
+  anchorX: number;
+  anchorY: number;
+  centerX: number;
+  centerY: number;
+  depthNear: number;
+  depthSpan: number;
+  sameTopology: boolean;
+  slotCount: number;
+  slotToFrom: Int32Array;
+  slotToTo: Int32Array;
+  stagger: Float32Array;
+  burstDir: Float32Array;
+  /** Snapshot transitions: frozen source world positions laid out by slot. */
+  frozenFromWorld: Float32Array | null;
+  repel: { x: number; y: number } | null;
+  dt: number;
+}
+
+/** Scalar state of one rendered frame, kept so CPU fallbacks can re-project on demand. */
+interface VertexFrameState {
+  progress: number;
+  angle: number;
+  spin: number;
+  azimuth: number;
+  pitch: number;
+  cam: CameraBasis;
+  focal: number;
+  scale: number;
+  anchorX: number;
+  anchorY: number;
+  centerX: number;
+  centerY: number;
+  depthNear: number;
+  depthSpan: number;
+  sameTopology: boolean;
+  snapshot: boolean;
+  slotCount: number;
 }
 
 export interface StageScene {
@@ -526,12 +587,27 @@ const PANEL_PLACEMENTS: Record<PanelModelKind, ViewSpec> = {
     depthSpan: 9,
     isDesktop: () => true,
   },
+  calabi: {
+    camElevDeg: 26,
+    targetY: 0,
+    fitW: 0.43,
+    fitH: 0.74,
+    anchorX: 0.715,
+    anchorY: 0.49,
+    flowFitW: 0.6,
+    flowFitH: 0.32,
+    flowAnchorX: 0.5,
+    flowAnchorY: 0.74,
+    depthNear: 21.5,
+    depthSpan: 9.5,
+    isDesktop: () => true,
+  },
 };
 
 function placementFor(scene: StageScene): ViewSpec {
   if (scene.view === 'panel') {
     const kind = scene.model.kind;
-    if (kind === 'recorder' || kind === 'cassette' || kind === 'theodolite') {
+    if (kind === 'recorder' || kind === 'cassette' || kind === 'calabi' || kind === 'theodolite') {
       return PANEL_PLACEMENTS[kind];
     }
     return PANEL_PLACEMENTS.recorder;
@@ -712,6 +788,57 @@ export abstract class StageRendererCore {
   private repelVelY: Float32Array;
   private repelling = false;
 
+  /** True when the last rendered frame skipped CPU per-vertex simulation. */
+  private cpuFrameDirty = false;
+  private readonly curState: VertexFrameState = {
+    progress: 0,
+    angle: 0,
+    spin: 0,
+    azimuth: 0,
+    pitch: 0,
+    cam: createCamera(0, 0),
+    focal: 1,
+    scale: 1,
+    anchorX: 0,
+    anchorY: 0,
+    centerX: 0,
+    centerY: 0,
+    depthNear: 22,
+    depthSpan: 9,
+    sameTopology: true,
+    snapshot: false,
+    slotCount: 1,
+  };
+  private readonly lastState: VertexFrameState = { ...this.curState };
+  private readonly gpuCtx: StageGpuFrame = {
+    from: { view: 'home', model: { kind: 'telescope' } },
+    to: { view: 'home', model: { kind: 'telescope' } },
+    snapshot: false,
+    progress: 0,
+    angle: 0,
+    spin: 0,
+    azimuth: 0,
+    pitch: 0,
+    cam: createCamera(0, 0),
+    focal: 1,
+    scale: 1,
+    anchorX: 0,
+    anchorY: 0,
+    centerX: 0,
+    centerY: 0,
+    depthNear: 22,
+    depthSpan: 9,
+    sameTopology: true,
+    slotCount: 1,
+    slotToFrom: new Int32Array(1).fill(0),
+    slotToTo: new Int32Array(1).fill(0),
+    stagger: new Float32Array(1),
+    burstDir: new Float32Array(3),
+    frozenFromWorld: null,
+    repel: null,
+    dt: 1 / 60,
+  };
+
   private slotToFrom = new Int32Array(1).fill(-1);
   private slotToTo = new Int32Array(1).fill(-1);
   protected fromEdgesInSlots: Uint32Array = new Uint32Array(0);
@@ -770,10 +897,91 @@ export abstract class StageRendererCore {
       this.fromFrame =
         this.alignFromTo || this.snapshotSource ? this.toFrame : this.computeFrame(this.fromScene);
     }
+    this.onScenePrepared();
   }
 
   hasModel(kind: PanelModelKind): boolean {
     return this.registry.has(kind);
+  }
+
+  /** Diagnostics for perf probes: which renderer/path handled the last frame. */
+  debugGpuInfo(): {
+    renderer: 'canvas2d' | 'webgl2';
+    gpuSupported: boolean;
+    gpuMorphActive: boolean;
+    gpuRepelActive: boolean;
+  } {
+    return {
+      renderer: 'canvas2d',
+      gpuSupported: false,
+      gpuMorphActive: false,
+      gpuRepelActive: false,
+    };
+  }
+
+  /** WebGL2 overrides this to enable vertex-shader morphing. */
+  protected gpuMorphEnabled(): boolean {
+    return false;
+  }
+
+  /**
+   * Prepare GPU state (slot texture, pose uniforms, repulsion pass) for one
+   * frame. Returning false falls back to the CPU vertex simulation this frame.
+   */
+  protected prepareGpuFrame(_frame: StageGpuFrame): boolean {
+    return false;
+  }
+
+  /** Called whenever slot pairing / edge layers change and GPU tables must rebuild. */
+  protected onScenePrepared(): void {}
+
+  /** Raw local-space vertex data for a model, used by the GPU pose shader. */
+  protected gpuModelData(model: StageModel): GpuModelData | null {
+    if (model.kind === 'telescope') {
+      const t = this.telescope;
+      const f = t.foundation.positions;
+      const y = t.yoke.positions;
+      const d = t.dish.positions;
+      const count = (f.length + y.length + d.length) / 3;
+      const positions = new Float32Array(count * 3);
+      positions.set(f, 0);
+      positions.set(y, f.length);
+      positions.set(d, f.length + y.length);
+      const parts = new Float32Array(count);
+      const yokeStart = f.length / 3;
+      const dishStart = (f.length + y.length) / 3;
+      parts.fill(1, yokeStart, dishStart);
+      parts.fill(2, dishStart);
+      return {
+        kind: GPU_KIND.telescope,
+        count,
+        positions,
+        parts,
+        slice: null,
+        consts: [t.pivotHeight],
+      };
+    }
+    if (model.kind === 'terrain') {
+      return {
+        kind: GPU_KIND.terrain,
+        count: model.terrain.vertexCount,
+        positions: model.terrain.mesh.positions,
+        parts: null,
+        slice: null,
+        consts: [],
+      };
+    }
+    if (model.kind === 'beacon') {
+      return {
+        kind: GPU_KIND.identity,
+        count: model.field.vertexCount,
+        positions: model.field.rest,
+        parts: null,
+        slice: null,
+        consts: [],
+      };
+    }
+    return this.registry.get(model.kind)?.gpu ?? null;
   }
 
   /** Grow the per-slot scratch buffers; new slots get the same deterministic seeds. */
@@ -844,6 +1052,61 @@ export abstract class StageRendererCore {
   dispose(): void {}
 
   /**
+   * Copy the screen-space projection (CSS px inside the stage) of the vertices
+   * rendered in the most recent frame. Used by the boot loader's dot landing so
+   * the points settle exactly on the current model's vertices.
+   */
+  getProjectedVertices(): Float32Array {
+    if (this.cpuFrameDirty) this.materializeCpuFrame();
+    const n = Math.min(this.lastSlotCount, this.screenX.length, this.screenY.length);
+    if (n < 1) return new Float32Array(0);
+    const out = new Float32Array(n * 2);
+    for (let i = 0; i < n; i += 1) {
+      out[i * 2] = this.screenX[i]!;
+      out[i * 2 + 1] = this.screenY[i]!;
+    }
+    return out;
+  }
+
+  /**
+   * Vertex-index pairs (pairs of indices into `getProjectedVertices()`) for the
+   * dominant edge layer actually painted in the most recent frame. Shared by
+   * both renderers (WebGL2 and Canvas 2D) because the slot indexing and edge
+   * layers live in this core. The boot loader's settle phase strokes these to
+   * hand the ∞ dust off to the real wireframe. Returns null before the first
+   * frame or when the frame has no edge layer to show.
+   */
+  getProjectedEdges(): Uint32Array | null {
+    const n = this.lastSlotCount;
+    if (n < 1) return null;
+    let best: SnapshotEdgeLayer | null = null;
+    for (const layer of this.lastEdgeSnapshot) {
+      if (layer.edges.length === 0 || layer.alpha <= 0.02) continue;
+      if (!best || layer.alpha > best.alpha) best = layer;
+    }
+    if (!best) return null;
+    const edges = best.edges;
+    const limit = n;
+    // Copy only valid slot pairs (defensive: unmapped endpoints were clamped to 0).
+    let valid = 0;
+    for (let i = 0; i + 1 < edges.length; i += 2) {
+      if (edges[i]! < limit && edges[i + 1]! < limit) valid += 2;
+    }
+    if (valid === 0) return null;
+    const out = new Uint32Array(valid);
+    let w = 0;
+    for (let i = 0; i + 1 < edges.length; i += 2) {
+      const a = edges[i]!;
+      const b = edges[i + 1]!;
+      if (a < limit && b < limit) {
+        out[w++] = a;
+        out[w++] = b;
+      }
+    }
+    return out;
+  }
+
+  /**
    * Define the current source → target transition. When `alignFromTo` is true
    * the source is drawn with the target's framing (used for a direct article
    * page load, where there is no previous page to stay aligned with).
@@ -899,11 +1162,16 @@ export abstract class StageRendererCore {
         fromIndexToSlot[fi] = k;
         toIndexToSlot[ti] = k;
       }
-      // Unequal topologies (telescope/cassette ↔ terrain): let the surplus
-      // vertices ride into the nearest partner in Morton order instead of
-      // parking them as static ghosts. This keeps every point participating in
-      // the burst, so a 280-vertex cassette dissolves out of / blooms into the
-      // same particle field as the 6,565-vertex telescope.
+      // Unequal topologies: every vertex participates, no vertex is dropped.
+      // Pairs = min(from, to) are first zipped 1:1 in Morton order above; any
+      // surplus on the LARGER side rides onto a partner in the smaller side,
+      // indexed by floor(k * otherCount / selfCount):
+      //   - from larger  → many from-vertices share one to-vertex (many-to-one);
+      //   - to larger    → one from-vertex fans out into many to-vertices
+      //                    (one-to-many, the loop right below).
+      // Surplus coordinates are used only to pick partners by Morton order, so
+      // e.g. a 280-vertex cassette dissolves out of / blooms into the same
+      // particle field as the 6,565-vertex telescope.
       for (let k = pairs; k < fromCount && k < slotCount; k += 1) {
         const fi = orderFrom[k]!;
         const ti = orderTo[Math.min(toCount - 1, Math.floor((k * toCount) / fromCount))]!;
@@ -950,6 +1218,7 @@ export abstract class StageRendererCore {
     this.toFrame = targetFrame;
     this.alignFromTo = Boolean(options?.alignFromTo);
     this.fromFrame = this.alignFromTo ? targetFrame : this.computeFrame(from);
+    this.onScenePrepared();
   }
 
   /**
@@ -960,6 +1229,8 @@ export abstract class StageRendererCore {
    * Returns false when there is no rendered frame to resume from.
    */
   setSceneFromCurrent(to: StageScene): boolean {
+    // A GPU-rendered previous frame hasn't written CPU vertex buffers yet.
+    if (this.cpuFrameDirty) this.materializeCpuFrame();
     const view = this.lastView;
     const count = this.lastSlotCount;
     if (!view || count < 1) return false;
@@ -1078,6 +1349,7 @@ export abstract class StageRendererCore {
     const targetFrame = this.computeFrame(to);
     this.toFrame = targetFrame;
     this.fromFrame = targetFrame;
+    this.onScenePrepared();
     return true;
   }
 
@@ -1222,6 +1494,141 @@ export abstract class StageRendererCore {
     return { focal, scale, anchorX, anchorY, centerX, centerY };
   }
 
+  /**
+   * CPU reference path: pose both models, morph every slot, project to screen
+   * and (optionally) integrate pointer repulsion. Used by the Canvas 2D
+   * renderer, WebGL devices without float render targets, and on-demand
+   * materialisation for boot-loader targets / interrupted-transition snapshots.
+   */
+  private computeSlots(
+    state: VertexFrameState,
+    applyRepel: boolean,
+    repel: { x: number; y: number } | null,
+    repelDt: number,
+  ): void {
+    const from = this.fromScene;
+    const to = this.toScene;
+    if (!from || !to) return;
+    const progress = state.progress;
+    const { angle, spin, azimuth, pitch, cam, focal, scale, anchorX, anchorY, centerX, centerY } =
+      state;
+    const N = state.slotCount;
+
+    if (!state.snapshot) {
+      this.writeModelWorld(from.model, azimuth, pitch, angle, spin, this.fromWorld);
+    }
+    this.writeModelWorld(to.model, azimuth, pitch, angle, spin, this.toWorld);
+
+    const slotPos = this.slotPos;
+    const fromWorld = this.fromWorld;
+    const toWorld = this.toWorld;
+    const slotToFrom = this.slotToFrom;
+    const slotToTo = this.slotToTo;
+    const stagger = this.stagger;
+    const burstDir = this.burstDir;
+    const localTs = this.localTs;
+
+    for (let k = 0; k < N; k += 1) {
+      const fi = slotToFrom[k]!;
+      const ti = slotToTo[k]!;
+      const o = k * 3;
+      if (fi < 0) {
+        const toOffset = ti >= 0 ? ti * 3 : 0;
+        slotPos[o] = toWorld[toOffset]!;
+        slotPos[o + 1] = toWorld[toOffset + 1]!;
+        slotPos[o + 2] = toWorld[toOffset + 2]!;
+        localTs[k] = 1;
+        continue;
+      }
+      // Snapshot source positions are already laid out by new slot index.
+      const fo = state.snapshot ? k * 3 : fi * 3;
+      const fx0 = fromWorld[fo]!;
+      const fy0 = fromWorld[fo + 1]!;
+      const fz0 = fromWorld[fo + 2]!;
+
+      if (ti < 0 || progress <= 0) {
+        slotPos[o] = fx0;
+        slotPos[o + 1] = fy0;
+        slotPos[o + 2] = fz0;
+        localTs[k] = 0;
+        continue;
+      }
+      const toOffset = ti * 3;
+      if (progress >= 1) {
+        slotPos[o] = toWorld[toOffset]!;
+        slotPos[o + 1] = toWorld[toOffset + 1]!;
+        slotPos[o + 2] = toWorld[toOffset + 2]!;
+        localTs[k] = 1;
+        continue;
+      }
+
+      let local: number;
+      let e: number;
+      if (state.sameTopology) {
+        local = progress;
+        e = cubicInOut(progress);
+      } else {
+        const delay = stagger[k]! * STAGGER_WINDOW;
+        local = clamp((progress - delay) / (1 - STAGGER_WINDOW), 0, 1);
+        e = cubicInOut(local);
+      }
+      localTs[k] = local;
+
+      let x = fx0 + (toWorld[toOffset]! - fx0) * e;
+      let y = fy0 + (toWorld[toOffset + 1]! - fy0) * e;
+      let z = fz0 + (toWorld[toOffset + 2]! - fz0) * e;
+
+      if (!state.sameTopology && local > 0 && local < 1) {
+        const arc = Math.sin(Math.PI * local) * BURST_STRENGTH;
+        x += burstDir[o]! * arc;
+        y += burstDir[o + 1]! * arc;
+        z += burstDir[o + 2]! * arc;
+      }
+      slotPos[o] = x;
+      slotPos[o + 1] = y;
+      slotPos[o + 2] = z;
+    }
+
+    const screenX = this.screenX;
+    const screenY = this.screenY;
+    const viewZ = this.viewZ;
+    for (let k = 0; k < N; k += 1) {
+      const o = k * 3;
+      const dx = slotPos[o]! - cam.x;
+      const dy = slotPos[o + 1]! - cam.y;
+      const dz = slotPos[o + 2]! - cam.z;
+      const cx = dx * cam.rx + dz * cam.rz;
+      const cy = dx * cam.ux + dy * cam.uy + dz * cam.uz;
+      const cz = Math.max(1, dx * cam.fx + dy * cam.fy + dz * cam.fz);
+      const inv = focal / cz;
+      screenX[k] = anchorX + (cx * inv - centerX) * scale;
+      screenY[k] = anchorY + (-cy * inv - centerY) * scale;
+      viewZ[k] = cz;
+    }
+
+    if (applyRepel) {
+      if (repel) {
+        this.applyRepulsion(screenX, screenY, N, repel.x, repel.y, repelDt);
+      } else if (this.repelling) {
+        this.applyRepulsion(screenX, screenY, N, null, 0, repelDt);
+      }
+    }
+  }
+
+  /** Re-run the CPU vertex simulation for the last rendered frame on demand. */
+  private materializeCpuFrame(): void {
+    if (!this.cpuFrameDirty || !this.fromScene || !this.toScene) {
+      this.cpuFrameDirty = false;
+      return;
+    }
+    const state = this.lastState;
+    this.computeSlots(state, false, null, 0);
+    const n = state.slotCount;
+    if (this.lastSlotPos.length < n * 3) this.lastSlotPos = new Float32Array(n * 3);
+    this.lastSlotPos.set(this.slotPos.subarray(0, n * 3));
+    this.cpuFrameDirty = false;
+  }
+
   render(params: StageRenderParams): StageTelemetry {
     const from = this.fromScene;
     const to = this.toScene;
@@ -1302,109 +1709,65 @@ export abstract class StageRendererCore {
     const toElev = to.view === 'home' ? params.homeElevation : articleElev;
     const telescopeElev = lerp(fromElev, toElev, viewT);
     const azimuth = 18 * DEG + angle;
-
-    if (!snap) {
-      this.writeModelWorld(from.model, azimuth, -telescopeElev, angle, spin, this.fromWorld);
-    }
-    this.writeModelWorld(to.model, azimuth, -telescopeElev, angle, spin, this.toWorld);
-
     const N = this.slotCount;
-    const slotPos = this.slotPos;
-    const fromWorld = this.fromWorld;
-    const toWorld = this.toWorld;
-    const slotToFrom = this.slotToFrom;
-    const slotToTo = this.slotToTo;
-    const stagger = this.stagger;
-    const burstDir = this.burstDir;
-    const localTs = this.localTs;
 
-    for (let k = 0; k < N; k += 1) {
-      const fi = slotToFrom[k]!;
-      const ti = slotToTo[k]!;
-      const o = k * 3;
-      if (fi < 0) {
-        const toOffset = ti >= 0 ? ti * 3 : 0;
-        slotPos[o] = toWorld[toOffset]!;
-        slotPos[o + 1] = toWorld[toOffset + 1]!;
-        slotPos[o + 2] = toWorld[toOffset + 2]!;
-        localTs[k] = 1;
-        continue;
-      }
-      const fo = fi * 3;
-      const fx0 = fromWorld[fo]!;
-      const fy0 = fromWorld[fo + 1]!;
-      const fz0 = fromWorld[fo + 2]!;
-
-      if (ti < 0 || progress <= 0) {
-        slotPos[o] = fx0;
-        slotPos[o + 1] = fy0;
-        slotPos[o + 2] = fz0;
-        localTs[k] = 0;
-        continue;
-      }
-      const toOffset = ti * 3;
-      if (progress >= 1) {
-        slotPos[o] = toWorld[toOffset]!;
-        slotPos[o + 1] = toWorld[toOffset + 1]!;
-        slotPos[o + 2] = toWorld[toOffset + 2]!;
-        localTs[k] = 1;
-        continue;
-      }
-
-      let local: number;
-      let e: number;
-      if (this.sameTopology) {
-        local = progress;
-        e = cubicInOut(progress);
-      } else {
-        const delay = stagger[k]! * STAGGER_WINDOW;
-        local = clamp((progress - delay) / (1 - STAGGER_WINDOW), 0, 1);
-        e = cubicInOut(local);
-      }
-      localTs[k] = local;
-
-      let x = fx0 + (toWorld[toOffset]! - fx0) * e;
-      let y = fy0 + (toWorld[toOffset + 1]! - fy0) * e;
-      let z = fz0 + (toWorld[toOffset + 2]! - fz0) * e;
-
-      if (!this.sameTopology && local > 0 && local < 1) {
-        const arc = Math.sin(Math.PI * local) * BURST_STRENGTH;
-        x += burstDir[o]! * arc;
-        y += burstDir[o + 1]! * arc;
-        z += burstDir[o + 2]! * arc;
-      }
-      slotPos[o] = x;
-      slotPos[o + 1] = y;
-      slotPos[o + 2] = z;
-    }
-
-    const screenX = this.screenX;
-    const screenY = this.screenY;
-    const viewZ = this.viewZ;
-    for (let k = 0; k < N; k += 1) {
-      const o = k * 3;
-      const dx = slotPos[o]! - cam.x;
-      const dy = slotPos[o + 1]! - cam.y;
-      const dz = slotPos[o + 2]! - cam.z;
-      const cx = dx * cam.rx + dz * cam.rz;
-      const cy = dx * cam.ux + dy * cam.uy + dz * cam.uz;
-      const cz = Math.max(1, dx * cam.fx + dy * cam.fy + dz * cam.fz);
-      const inv = focal / cz;
-      screenX[k] = anchorX + (cx * inv - centerX) * scale;
-      screenY[k] = anchorY + (-cy * inv - centerY) * scale;
-      viewZ[k] = cz;
-    }
-
-    // Screen-space pointer repulsion (all pages except the beacon survey).
-    // Applied only to the projected screen coords, so world positions stay
-    // clean for morph snapshots; vertices spring back once the pointer leaves.
+    // Screen-space pointer repulsion (all pages except the beacon survey):
+    // applied to projected screen coords only, so world positions stay clean
+    // for morph snapshots; vertices spring back once the pointer leaves.
     const repel = to.view === 'beacon' ? null : (params.repel ?? null);
     const repelDt = clamp(params.dt ?? 1 / 60, 1 / 240, 0.05);
-    if (repel) {
-      this.applyRepulsion(screenX, screenY, N, repel.x, repel.y, repelDt);
-    } else if (this.repelling) {
-      this.applyRepulsion(screenX, screenY, N, null, 0, repelDt);
+
+    const state = this.curState;
+    state.progress = progress;
+    state.angle = angle;
+    state.spin = spin;
+    state.azimuth = azimuth;
+    state.pitch = -telescopeElev;
+    state.cam = cam;
+    state.focal = focal;
+    state.scale = scale;
+    state.anchorX = anchorX;
+    state.anchorY = anchorY;
+    state.centerX = centerX;
+    state.centerY = centerY;
+    state.depthNear = depthNear;
+    state.depthSpan = depthSpan;
+    state.sameTopology = this.sameTopology;
+    state.snapshot = snap !== null;
+    state.slotCount = N;
+
+    let usedGpu = false;
+    if (this.gpuMorphEnabled()) {
+      const gctx = this.gpuCtx;
+      gctx.from = from;
+      gctx.to = to;
+      gctx.snapshot = snap !== null;
+      gctx.progress = progress;
+      gctx.angle = angle;
+      gctx.spin = spin;
+      gctx.azimuth = azimuth;
+      gctx.pitch = -telescopeElev;
+      gctx.cam = cam;
+      gctx.focal = focal;
+      gctx.scale = scale;
+      gctx.anchorX = anchorX;
+      gctx.anchorY = anchorY;
+      gctx.centerX = centerX;
+      gctx.centerY = centerY;
+      gctx.depthNear = depthNear;
+      gctx.depthSpan = depthSpan;
+      gctx.sameTopology = this.sameTopology;
+      gctx.slotCount = N;
+      gctx.slotToFrom = this.slotToFrom;
+      gctx.slotToTo = this.slotToTo;
+      gctx.stagger = this.stagger;
+      gctx.burstDir = this.burstDir;
+      gctx.frozenFromWorld = snap ? this.fromWorld : null;
+      gctx.repel = repel;
+      gctx.dt = repelDt;
+      usedGpu = this.prepareGpuFrame(gctx);
     }
+    if (!usedGpu) this.computeSlots(state, true, repel, repelDt);
 
     this.beginFrame();
 
@@ -1601,8 +1964,16 @@ export abstract class StageRendererCore {
 
     // Freeze the rendered frame so a mid-flight navigation can resume from it.
     this.lastSlotCount = N;
-    if (this.lastSlotPos.length < N * 3) this.lastSlotPos = new Float32Array(N * 3);
-    this.lastSlotPos.set(slotPos.subarray(0, N * 3));
+    if (!usedGpu) {
+      if (this.lastSlotPos.length < N * 3) this.lastSlotPos = new Float32Array(N * 3);
+      this.lastSlotPos.set(this.slotPos.subarray(0, N * 3));
+      this.cpuFrameDirty = false;
+    } else {
+      // GPU frames skip the CPU vertex loop; materialise positions only when
+      // the boot loader or an interrupted transition actually asks for them.
+      this.cpuFrameDirty = true;
+    }
+    Object.assign(this.lastState, state);
     this.lastView = {
       camElev,
       targetY,

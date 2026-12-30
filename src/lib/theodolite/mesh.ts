@@ -28,10 +28,10 @@ export interface TheodoliteModel {
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
 
-/** World Y of the tripod head top = alidade-local y 0. */
-const ALIDADE_Y = 4.0;
+/** World Y of the tripod head top = alidade-local y 0 (also used by GPU pose packing). */
+export const ALIDADE_Y = 4.0;
 /** Trunnion height above the alidade base. */
-const PIVOT_Y = 1.55;
+export const PIVOT_Y = 1.55;
 const LEG_ANGLES = [90 * DEG, 210 * DEG, 330 * DEG] as const;
 
 class MeshBuilder {

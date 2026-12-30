@@ -9,6 +9,7 @@ import {
   toArticle,
   toTerrainArticle,
 } from '@/lib/articles';
+import { recordIndexTagHref } from '@/lib/recordIndex';
 import { zh } from '@/i18n/zh';
 import { en } from '@/i18n/en';
 
@@ -98,6 +99,7 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
 
             <h1
               class="post__title"
+              data-switch="page-title"
               data-bilingual
               data-zh={article.title}
               data-en={article.titleEn}>{article.title}</h1>
@@ -127,7 +129,9 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
             {article.tags.length > 0 ? (
               <ul class="post__tags" aria-label="标签" data-i18n-aria-label="article.tagsAria">
                 {article.tags.map((tag) => (
-                  <li class="tag pill-chip">{tag}</li>
+                  <li>
+                    <a class="tag pill-chip pill-chip--action" href={recordIndexTagHref(tag)}>{tag}</a>
+                  </li>
                 ))}
               </ul>
             ) : null}
@@ -810,6 +814,10 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
     margin: var(--space-5) 0 0;
     padding: 0;
     list-style: none;
+  }
+
+  .reader-shell .post__tags li {
+    display: inline-flex;
   }
 
   .reader-shell .tag {

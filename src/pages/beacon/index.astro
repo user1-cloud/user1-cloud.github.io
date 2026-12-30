@@ -30,7 +30,7 @@ const navItems = BEACONS.map((entry, index) => ({
   <div class="beacon-shell">
     <main id="main" tabindex="-1" class="beacon-main">
       <header class="beacon-head">
-        <h1 class="page-title" data-i18n="beacon.title">信标</h1>
+        <h1 class="page-title" data-switch="page-title" data-i18n="beacon.title">信标</h1>
       </header>
 
       <div class="beacon-overlay" data-beacon-overlay aria-live="polite">
@@ -143,6 +143,58 @@ const navItems = BEACONS.map((entry, index) => ({
     let lastPoints = new Map<string, BeaconPoint>();
     let collected = false;
 
+    /* ── Per-frame write guards ────────────────────────────────────────────────
+       placeOne() runs for every beacon on every rAF tick. Writing an unchanged
+       style/attribute still dirties the element, and reading offsetWidth there
+       forces a synchronous layout per beacon per frame (measured ~530 layouts/s
+       on the beacon page). Only touch the DOM when a value actually changed and
+       memoise the measured label sizes (keyed by text so i18n swaps re-measure).
+       ────────────────────────────────────────────────────────────────────────── */
+    type StyleProps = { visibility?: string; pointerEvents?: string; transform?: string };
+    const styleSnaps = new WeakMap<Element, StyleProps>();
+    const pointsSnaps = new WeakMap<Element, string>();
+    const titleMetrics = new Map<string, { text: string; width: number }>();
+    const introMetrics = new Map<string, { text: string; width: number; height: number }>();
+
+    const setStyle = (el: HTMLElement | SVGElement, prop: keyof StyleProps, value: string) => {
+      let snap = styleSnaps.get(el);
+      if (!snap) {
+        snap = {};
+        styleSnaps.set(el, snap);
+      }
+      if (snap[prop] === value) return;
+      snap[prop] = value;
+      el.style[prop] = value;
+    };
+
+    const measureTitle = (id: string, title: HTMLElement): number => {
+      const text = title.textContent ?? '';
+      let metric = titleMetrics.get(id);
+      if (!metric || metric.text !== text) {
+        metric = { text, width: title.offsetWidth || 96 };
+        titleMetrics.set(id, metric);
+      }
+      return metric.width;
+    };
+
+    const measureIntro = (
+      id: string,
+      intro: HTMLElement,
+      narrow: boolean,
+    ): { width: number; height: number } => {
+      const text = intro.textContent ?? '';
+      let metric = introMetrics.get(id);
+      if (!metric || metric.text !== text) {
+        metric = {
+          text,
+          width: intro.offsetWidth || (narrow ? 210 : 238),
+          height: intro.offsetHeight || 92,
+        };
+        introMetrics.set(id, metric);
+      }
+      return metric;
+    };
+
     const isBeaconPage = () =>
       document.body instanceof HTMLElement && document.body.dataset.pageClass === 'beacon';
 
@@ -213,11 +265,11 @@ const navItems = BEACONS.map((entry, index) => ({
         point.baseY > height + 32;
       const visibility = offscreen ? 'hidden' : '';
       const pointerEvents = offscreen ? 'none' : '';
-      title.style.visibility = visibility;
-      title.style.pointerEvents = pointerEvents;
-      intro.style.visibility = visibility;
-      intro.style.pointerEvents = pointerEvents;
-      line.style.visibility = visibility;
+      setStyle(title, 'visibility', visibility);
+      setStyle(title, 'pointerEvents', pointerEvents);
+      setStyle(intro, 'visibility', visibility);
+      setStyle(intro, 'pointerEvents', pointerEvents);
+      setStyle(line, 'visibility', visibility);
       if (offscreen) return;
 
       const narrow = width < 768;
@@ -231,7 +283,7 @@ const navItems = BEACONS.map((entry, index) => ({
       line.classList.toggle('is-hover', hoverId === id);
       line.classList.toggle('is-active', active);
 
-      const titleWidth = title.offsetWidth || 96;
+      const titleWidth = measureTitle(id, title);
       const totalWidth = titleWidth;
       const side = info.side;
       const y = clampN(point.baseY - rise, margin, height - margin);
@@ -242,30 +294,36 @@ const navItems = BEACONS.map((entry, index) => ({
         x = clampN(point.baseX - reach, margin + totalWidth, width - margin);
       }
 
-      title.style.transform =
+      setStyle(
+        title,
+        'transform',
         side > 0
           ? `translate3d(${x}px, ${y}px, 0) translateY(-50%)`
-          : `translate3d(${x}px, ${y}px, 0) translate(-100%, -50%)`;
+          : `translate3d(${x}px, ${y}px, 0) translate(-100%, -50%)`,
+      );
 
       const lineEndX = side > 0 ? x - 5 : x + 5;
       const elbowX = point.baseX + side * (narrow ? 10 : 15);
-      line.setAttribute(
-        'points',
-        `${point.baseX.toFixed(1)},${point.baseY.toFixed(1)} ${elbowX.toFixed(1)},${y.toFixed(1)} ${lineEndX.toFixed(1)},${y.toFixed(1)}`,
-      );
+      const points = `${point.baseX.toFixed(1)},${point.baseY.toFixed(1)} ${elbowX.toFixed(1)},${y.toFixed(1)} ${lineEndX.toFixed(1)},${y.toFixed(1)}`;
+      if (pointsSnaps.get(line) !== points) {
+        pointsSnaps.set(line, points);
+        line.setAttribute('points', points);
+      }
 
       if (!active) return;
 
-      intro.hidden = false;
-      const cardWidth = intro.offsetWidth || (narrow ? 210 : 238);
-      const cardHeight = intro.offsetHeight || 92;
+      if (intro.hidden) intro.hidden = false;
+      const card = measureIntro(id, intro, narrow);
+      const cardWidth = card.width;
+      const cardHeight = card.height;
       const bottomGuard = narrow ? 88 : 28;
       let cardY = y + 22;
       if (cardY + cardHeight > height - bottomGuard) cardY = y - 22 - cardHeight;
       cardY = clampN(cardY, margin, height - bottomGuard - cardHeight);
       let cardX = side > 0 ? x : x - cardWidth;
       cardX = clampN(cardX, margin, width - margin - cardWidth);
-      intro.style.transform = `translate3d(${cardX}px, ${cardY}px, 0)`;
+
+      setStyle(intro, 'transform', `translate3d(${cardX}px, ${cardY}px, 0)`);
     };
 
     const applyPoints = (points: BeaconPoint[], hover: string | null) => {
@@ -284,7 +342,7 @@ const navItems = BEACONS.map((entry, index) => ({
         }
         placeOne(id, point);
       }
-      if (complete) overlay?.classList.add('is-ready');
+      if (complete && overlay && !overlay.classList.contains('is-ready')) overlay.classList.add('is-ready');
     };
 
     const syncSelection = (id: string | null) => {
@@ -340,9 +398,21 @@ const navItems = BEACONS.map((entry, index) => ({
 
     window.addEventListener('resize', () => {
       if (!isBeaconPage() || lastPoints.size === 0) return;
+      titleMetrics.clear();
+      introMetrics.clear();
       ensureDom();
       for (const [id, point] of lastPoints) placeOne(id, point);
     });
+
+    // Web fonts settling after first paint change label widths — re-measure once.
+    try {
+      void document.fonts?.ready.then(() => {
+        titleMetrics.clear();
+        introMetrics.clear();
+      });
+    } catch {
+      /* fonts API unavailable */
+    }
 
     document.addEventListener('astro:page-load', () => {
       collect();

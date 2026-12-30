@@ -7,9 +7,13 @@
  *   - A vertices keep the telescope hierarchy: static foundation, yawing yoke,
  *     pitching dish (same math as the homepage stage).
  *   - B vertices are the terrain lattice rotated by a slow turntable yaw.
- *   - Vertices are paired once (Morton order over both rest-pose models) so
+ *   - With the default meshes both sides have 6,565 vertices, so this renderer
+ *     pairs vertices 1:1 once (Morton order over both rest-pose models) and
  *     every vertex has one from→to pair; a per-vertex stagger lets them fly at
- *     different moments with a small outward/upward arc mid-flight.
+ *     different moments with a small outward/upward arc mid-flight. (This
+ *     1:1 assumption is specific to this article-page renderer; the site-wide
+ *     background Stage supports arbitrary vertex counts through the dynamic
+ *     one-to-many / many-to-one slot mapping in `stageCore.setTransition`.)
  *   - Terrain triangle edges are remapped into the shared vertex slots, so A
  *     edges (18,270) fade out and B edges (19,364) grow in over the same
  *     projected coordinates — telescopes crumble into dust, dust knits into
@@ -337,7 +341,9 @@ export class MorphRenderer {
     this.bRest = bRest;
 
     // Pair A and B vertices: slot k holds A[k]; B vertices are mapped into
-    // slots by Morton order so neighbouring regions stay together.
+    // slots by Morton order so neighbouring regions stay together. With the
+    // default 6,565-vertex telescope and terrain meshes this collapses to a
+    // 1:1 pair per vertex (the extra loop only runs if B is larger).
     const slotToA = new Int32Array(slotCount).fill(-1);
     const slotToB = new Int32Array(slotCount).fill(-1);
     for (let i = 0; i < aCount; i += 1) slotToA[i] = i;

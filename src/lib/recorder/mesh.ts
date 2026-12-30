@@ -29,10 +29,11 @@ const DECK_C = 0.24;
 const DECK_T = 0.5;
 const FRONT_Z = DECK_T / 2;
 const BACK_Z = -DECK_T / 2;
-const REEL_X = 1.18;
-const REEL_Y = 0.72;
+/** Reel mount constants, also consumed by the WebGL2 pose packing. */
+export const REEL_X = 1.18;
+export const REEL_Y = 0.72;
 const REEL_R = 1.02;
-const REEL_MOUNT_Z = FRONT_Z + 0.075;
+export const REEL_MOUNT_Z = FRONT_Z + 0.075;
 const TAPE_Z = FRONT_Z + 0.105;
 const PANEL_CY = -1.24;
 const PANEL_W = 4.24;

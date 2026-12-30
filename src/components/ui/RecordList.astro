@@ -1,6 +1,7 @@
 ---
 import TerrainPlate from './TerrainPlate.svelte';
 import { formatDate, toTerrainArticle, type Article } from '@/lib/articles';
+import { recordIndexTagHref } from '@/lib/recordIndex';
 
 interface Props {
   articles: Article[];
@@ -11,17 +12,19 @@ interface Props {
 const { articles, idPrefix = 'article' } = Astro.props;
 ---
 
-<ol class="items">
+<ol class="items" data-boot-content="records" data-record-list>
   {articles.map((article, index) => (
     <li class="item" id={`${idPrefix}-${article.id}`} style={`--i: ${index}`}>
-      <a
-        class="item__link"
-        data-glass="surface"
-        href={article.href}
-        data-cursor="signal"
-        data-cursor-label="读取"
-        data-i18n-cursor-label="signals.open"
-      >
+      <div class="item__link" data-glass="surface" data-glass-glow>
+        <!-- Stretched hit area for the whole card; tag chips sit above it. -->
+        <a
+          class="item__hit"
+          href={article.href}
+          data-cursor="signal"
+          data-cursor-label="读取"
+          data-i18n-cursor-label="signals.open"
+          aria-label={article.title}
+        ></a>
         <span class="item__plate" aria-hidden="true">
           <TerrainPlate client:visible article={toTerrainArticle(article)} width={110} height={140} />
         </span>
@@ -52,7 +55,7 @@ const { articles, idPrefix = 'article' } = Astro.props;
             data-en={article.descriptionEn}>{article.description}</span>
           <span class="item__tags">
             {article.tags.map((tag) => (
-              <span class="tag pill-chip">{tag}</span>
+              <a class="tag pill-chip pill-chip--action" href={recordIndexTagHref(tag)}>{tag}</a>
             ))}
           </span>
         </span>
@@ -60,7 +63,7 @@ const { articles, idPrefix = 'article' } = Astro.props;
         <span class="item__arrow" aria-hidden="true">
           <span class="item__arrow-glyph">→</span>
         </span>
-      </a>
+      </div>
     </li>
   ))}
 </ol>
@@ -78,6 +81,7 @@ const { articles, idPrefix = 'article' } = Astro.props;
   }
 
   .item__link {
+    position: relative;
     display: grid;
     grid-template-columns: 88px minmax(0, 1fr) 28px;
     align-items: center;
@@ -88,6 +92,19 @@ const { articles, idPrefix = 'article' } = Astro.props;
     transition:
       background-color var(--dur-base) var(--ease-out-quart),
       transform var(--dur-base) var(--ease-out-quart);
+  }
+
+  /* Stretched link: covers the card, sits beneath the tag buttons. */
+  .item__hit {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+  }
+
+  .item__hit:focus-visible {
+    outline-offset: -2px;
+    border-radius: inherit;
   }
 
   .item__plate {
@@ -153,6 +170,8 @@ const { articles, idPrefix = 'article' } = Astro.props;
 
   .tag {
     /* material: .pill-chip in styles/shell.css */
+    position: relative;
+    z-index: 2;
     white-space: nowrap;
   }
 
@@ -177,24 +196,24 @@ const { articles, idPrefix = 'article' } = Astro.props;
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .item__link:hover,
-    .item__link:focus-visible {
-      background-color: color-mix(in oklab, var(--color-klein-500) 7%, var(--color-glass-surface));
+    .item__link:has(.item__hit:hover),
+    .item__link:has(.item__hit:focus-visible) {
+      /* tint: pointer-tracked glow from data-glass-glow in styles/glass.css */
       transform: translateX(4px);
     }
 
-    .item__link:hover .item__title,
-    .item__link:focus-visible .item__title {
+    .item__link:has(.item__hit:hover) .item__title,
+    .item__link:has(.item__hit:focus-visible) .item__title {
       color: var(--color-klein-600);
     }
 
-    .item__link:hover .item__plate :global(.terrain-plate),
-    .item__link:focus-visible .item__plate :global(.terrain-plate) {
+    .item__link:has(.item__hit:hover) .item__plate :global(.terrain-plate),
+    .item__link:has(.item__hit:focus-visible) .item__plate :global(.terrain-plate) {
       transform: scale(1.05);
     }
 
-    .item__link:hover .item__arrow,
-    .item__link:focus-visible .item__arrow {
+    .item__link:has(.item__hit:hover) .item__arrow,
+    .item__link:has(.item__hit:focus-visible) .item__arrow {
       color: var(--color-on-klein);
       background-color: var(--color-klein-500);
       transform: translateX(3px);
@@ -229,3 +248,40 @@ const { articles, idPrefix = 'article' } = Astro.props;
     }
   }
 </style>
+
+<script>
+  // Boot content gate (G6) for the records list: wait until the plates that
+  // are already on screen during boot have painted their bitmap (below-the-fold
+  // plates use client:visible hydration and are not boot-critical). Falls back
+  // to the boot controller's own MAX_WAIT timeout if anything stalls.
+  const list = document.querySelector<HTMLElement>('[data-record-list]');
+  if (list) {
+    const visible = new Set<Element>();
+    for (const plate of list.querySelectorAll('.terrain-plate')) {
+      const rect = plate.getBoundingClientRect();
+      if (rect.bottom > 0 && rect.top < window.innerHeight * 1.15) visible.add(plate);
+    }
+    const total = visible.size;
+    let done = 0;
+    let sent = false;
+    const ready = () => {
+      if (sent) return;
+      sent = true;
+      window.removeEventListener('plate-ready', onReady);
+      (window as unknown as { __observatoryContentReady?: boolean }).__observatoryContentReady = true;
+      window.dispatchEvent(new CustomEvent('observatory:content-ready', { detail: { page: 'records' } }));
+    };
+    const onReady = (event: Event) => {
+      if (!visible.has(event.target as Element)) return;
+      done += 1;
+      if (done >= total) ready();
+    };
+    if (total === 0) {
+      ready();
+    } else {
+      window.addEventListener('plate-ready', onReady);
+      // Plates that failed to hydrate still release the gate shortly.
+      window.setTimeout(ready, 1600);
+    }
+  }
+</script>

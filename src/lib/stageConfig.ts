@@ -20,17 +20,19 @@ export type StagePageConfig =
   | { kind: 'home' }
   | { kind: 'record' }
   | { kind: 'archive' }
+  | { kind: 'index' }
   | { kind: 'about' }
   | { kind: 'beacon' }
   | { kind: 'article'; article: TerrainArticle };
 
 /** Panel pages (the `panel` class) each own a distinct wireframe model. */
-export type PanelPageKind = 'record' | 'archive' | 'about';
-export type PanelModelKind = 'recorder' | 'cassette' | 'theodolite';
+export type PanelPageKind = 'record' | 'archive' | 'index' | 'about';
+export type PanelModelKind = 'recorder' | 'cassette' | 'calabi' | 'theodolite';
 
 export const PANEL_MODEL_OF: Record<PanelPageKind, PanelModelKind> = {
   record: 'recorder',
   archive: 'cassette',
+  index: 'calabi',
   about: 'theodolite',
 };
 

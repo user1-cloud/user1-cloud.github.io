@@ -1,6 +1,8 @@
 ---
 import BaseLayout from '@/layouts/BaseLayout.astro';
+import Icon from '@/components/ui/Icon.svelte';
 import { formatDate, getArticles } from '@/lib/articles';
+import { recordIndexTagHref } from '@/lib/recordIndex';
 import { zh } from '@/i18n/zh';
 import { en } from '@/i18n/en';
 
@@ -81,7 +83,7 @@ const timelineRows = articles.map((article, row) => {
     <main id="main" tabindex="-1" class="page-main">
       <header class="page-head">
         <div class="page-top">
-          <h1 class="page-title" data-i18n="archive.title">记录归档</h1>
+          <h1 class="page-title" data-switch="page-title" data-i18n="archive.title">记录归档</h1>
         </div>
         <dl class="page-stats">
           <div class="page-stat--lead">
@@ -100,6 +102,16 @@ const timelineRows = articles.map((article, row) => {
       </header>
 
       {articles.length > 0 ? (
+        <div class="viewbar">
+          <span class="eyebrow viewbar__label" data-i18n="archive.viewLabel">时间线视图</span>
+          <a class="pill-btn viewbar__switch" href="/articles/archive/index/">
+            <span class="eyebrow" data-i18n="index.toIndex">记录索引</span>
+            <span class="viewbar__icon" aria-hidden="true"><Icon name="arrow-right" size={12} stroke={1.7} /></span>
+          </a>
+        </div>
+      ) : null}
+
+      {articles.length > 0 ? (
         <ol class="timeline" aria-label="按时间顺序排列的全部记录" data-i18n-aria-label="archive.timelineAria">
           {timelineRows.map(({ article, points, monthKey, isMonthStart, categories }, index) => (
             <li
@@ -115,14 +127,16 @@ const timelineRows = articles.map((article, row) => {
                 <span class={index === 0 ? 'entry__node is-latest' : 'entry__node'}></span>
               </span>
 
-              <a
-                class="entry__card"
-                data-glass="surface"
-                href={article.href}
-                data-cursor="signal"
-                data-cursor-label="读取"
-                data-i18n-cursor-label="signals.open"
-              >
+              <div class="entry__card" data-glass="surface" data-glass-glow>
+                <!-- Stretched hit area for the whole card; tag chips sit above it. -->
+                <a
+                  class="entry__link"
+                  href={article.href}
+                  data-cursor="signal"
+                  data-cursor-label="读取"
+                  data-i18n-cursor-label="signals.open"
+                  aria-label={article.title}
+                ></a>
                 <time class="entry__date num" datetime={article.pubDate.toISOString().slice(0, 10)}>
                   {formatDate(article.pubDate)}
                 </time>
@@ -147,12 +161,12 @@ const timelineRows = articles.map((article, row) => {
                 </span>
                 <span class="entry__tags" data-entry-tags>
                   {article.tags.map((tag) => (
-                    <span class="entry__tag pill-chip">{tag}</span>
+                    <a class="entry__tag pill-chip pill-chip--action" href={recordIndexTagHref(tag)}>{tag}</a>
                   ))}
                   <span class="entry__tag entry__more pill-chip" hidden></span>
                 </span>
                 <span class="entry__arrow" aria-hidden="true">→</span>
-              </a>
+              </div>
             </li>
           ))}
         </ol>
@@ -168,96 +182,13 @@ const timelineRows = articles.map((article, row) => {
 </BaseLayout>
 
 <script>
-  /**
-   * Fit as many tag chips as the remaining card width allows. The tags region
-   * takes whatever space is left after date / title / category / arrow; chips
-   * are revealed from left to right and the rest collapse into a `+N` chip.
-   * Recomputed on container resize (window resize, locale switch) and once
-   * web fonts have settled, because glyph widths change the chip widths.
-   */
-  const FIT_EPSILON = 0.5;
+  import { observeStaticTagFit } from '@/lib/tagFit';
 
-  function updateTagFit(host: HTMLElement) {
-    const chips = Array.from(host.querySelectorAll<HTMLElement>('.entry__tag:not(.entry__more)'));
-    const more = host.querySelector<HTMLElement>('.entry__more');
-    if (chips.length === 0) {
-      host.classList.add('is-ready');
-      return;
-    }
-
-    chips.forEach((chip) => {
-      chip.hidden = false;
-    });
-    if (more) {
-      more.hidden = false;
-      more.textContent = `+${chips.length}`;
-    }
-
-    const widths = chips.map((chip) => chip.getBoundingClientRect().width);
-    const moreWidth = more ? more.getBoundingClientRect().width : 0;
-    const gap = Number.parseFloat(getComputedStyle(host).columnGap) || 0;
-    const available = host.clientWidth + FIT_EPSILON;
-
-    const totalAll = widths.reduce((sum, width, index) => sum + width + (index > 0 ? gap : 0), 0);
-    if (totalAll <= available) {
-      if (more) more.hidden = true;
-      host.classList.add('is-ready');
-      return;
-    }
-
-    let shown = 0;
-    if (more) {
-      // Reserve room for the `+N` chip and fit the longest prefix that leaves it visible.
-      let used = 0;
-      for (let count = 1; count < widths.length; count++) {
-        used += (count > 1 ? gap : 0) + widths[count - 1]!;
-        if (used + gap + moreWidth <= available) shown = count;
-        else break;
-      }
-      if (shown > 0) {
-        more.textContent = `+${widths.length - shown}`;
-        more.hidden = false;
-      } else if (moreWidth <= available) {
-        more.textContent = `+${widths.length}`;
-        more.hidden = false;
-      } else {
-        more.hidden = true;
-      }
-    } else {
-      let used = 0;
-      for (let index = 0; index < widths.length; index++) {
-        used += (index > 0 ? gap : 0) + widths[index]!;
-        if (used > available) break;
-        shown = index + 1;
-      }
-    }
-
-    chips.forEach((chip, index) => {
-      chip.hidden = index >= shown;
-    });
-    host.classList.add('is-ready');
-  }
-
-  let tagObserver: ResizeObserver | null = null;
+  let stopTagFit: (() => void) | null = null;
 
   function initArchiveTagFit() {
-    tagObserver?.disconnect();
-    tagObserver = null;
-
-    const hosts = Array.from(document.querySelectorAll<HTMLElement>('[data-entry-tags]'));
-    if (hosts.length === 0) return;
-
-    const runAll = () => hosts.forEach((host) => updateTagFit(host));
-    runAll();
-
-    if ('ResizeObserver' in window) {
-      tagObserver = new ResizeObserver((entries) => {
-        for (const entry of entries) updateTagFit(entry.target as HTMLElement);
-      });
-      hosts.forEach((host) => tagObserver!.observe(host));
-    }
-
-    document.fonts?.ready.then(runAll).catch(() => {});
+    stopTagFit?.();
+    stopTagFit = observeStaticTagFit();
   }
 
   if (document.readyState === 'loading') {
@@ -269,11 +200,39 @@ const timelineRows = articles.map((article, row) => {
 </script>
 
 <style>
+  .viewbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-top: var(--space-6);
+  }
+
+  .viewbar__label {
+    color: var(--color-muted);
+  }
+
+  .viewbar__switch {
+    padding: 8px 12px 8px 14px;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  .viewbar__icon {
+    display: inline-flex;
+    transition: transform var(--dur-base) var(--ease-out-expo);
+  }
+
+  .viewbar__switch:hover .viewbar__icon,
+  .viewbar__switch:focus-visible .viewbar__icon {
+    transform: translateX(3px);
+  }
+
   /* — compact chronological timeline — */
   .timeline {
     display: grid;
     gap: 0;
-    margin: var(--space-8) 0 0;
+    margin: var(--space-3) 0 0;
     padding: 0;
     list-style: none;
   }
@@ -353,6 +312,7 @@ const timelineRows = articles.map((article, row) => {
   }
 
   .entry__card {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 16px;
@@ -364,6 +324,19 @@ const timelineRows = articles.map((article, row) => {
     transition:
       background-color var(--dur-base) var(--ease-out-quart),
       transform var(--dur-base) var(--ease-out-quart);
+  }
+
+  /* Stretched link: covers the card, sits beneath the tag buttons. */
+  .entry__link {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+  }
+
+  .entry__link:focus-visible {
+    outline-offset: -2px;
+    border-radius: inherit;
   }
 
   .entry__date {
@@ -428,6 +401,8 @@ const timelineRows = articles.map((article, row) => {
   }
 
   .entry__tag {
+    position: relative;
+    z-index: 2;
     flex: none;
     /* material: .pill-chip in styles/shell.css */
   }
@@ -445,6 +420,7 @@ const timelineRows = articles.map((article, row) => {
     color: var(--color-muted);
     font-variant-numeric: tabular-nums;
     letter-spacing: 0;
+    pointer-events: none;
   }
 
   .entry__arrow {
@@ -459,19 +435,19 @@ const timelineRows = articles.map((article, row) => {
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .entry__card:hover,
-    .entry__card:focus-visible {
-      background-color: color-mix(in oklab, var(--color-klein-500) 7%, var(--color-glass-surface));
+    .entry__card:has(.entry__link:hover),
+    .entry__card:has(.entry__link:focus-visible) {
+      /* tint: pointer-tracked glow from data-glass-glow in styles/glass.css */
       transform: translateX(4px);
     }
 
-    .entry__card:hover .entry__title,
-    .entry__card:focus-visible .entry__title {
+    .entry__card:has(.entry__link:hover) .entry__title,
+    .entry__card:has(.entry__link:focus-visible) .entry__title {
       color: var(--color-klein-600);
     }
 
-    .entry__card:hover .entry__arrow,
-    .entry__card:focus-visible .entry__arrow {
+    .entry__card:has(.entry__link:hover) .entry__arrow,
+    .entry__card:has(.entry__link:focus-visible) .entry__arrow {
       color: var(--color-klein-600);
       transform: translateX(3px);
     }

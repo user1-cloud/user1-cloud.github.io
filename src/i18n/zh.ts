@@ -8,6 +8,7 @@ export const zh = {
   'meta.title': '静态空洞的观测站',
   'meta.description':
     '静态空洞的观测站 —— 一座用圆角、毛玻璃、灰阶与克莱因蓝搭建的观测台。Astro 7 + Svelte 5 islands 的博客界面组件库。',
+  'boot.loading': '正在加载',
 
   /* — 导航 — */
   'nav.observe': '观测',
@@ -47,6 +48,40 @@ export const zh = {
   'archive.timelineAria': '按时间顺序排列的全部记录',
   'archive.emptyBefore': '归档里还没有记录。往 ',
   'archive.emptyAfter': ' 里放一份 Markdown 就会出现。',
+  'archive.viewLabel': '时间线视图',
+
+  /* — 记录索引（归档 · 多维筛选） — */
+  'index.metaTitle': '记录索引 · 静态空洞的观测站',
+  'index.metaDescription':
+    '静态空洞观测站的记录索引：不走时间线，而是按分类、标签与年份筛选全部记录，并按发布时间、修订时间或阅读时长重新排序。',
+  'index.title': '记录索引',
+  'index.statCount': '记录',
+  'index.statCategories': '分类',
+  'index.statTags': '标签',
+  'index.toArchive': '按时间归档',
+  'index.toIndex': '记录索引',
+  'index.viewLabel': '筛选视图',
+  'index.navLabel': '选择记录的排序方式',
+  'index.navCaption': '排序',
+  'index.sortLatest': '最新发布',
+  'index.sortEarliest': '最早发布',
+  'index.sortUpdated': '最近修订',
+  'index.sortShortest': '阅读最短',
+  'index.sortLongest': '阅读最长',
+  'index.filterCategory': '分类',
+  'index.filterSubcategory': '子类',
+  'index.filterTag': '标签',
+  'index.filterYear': '年份',
+  'index.all': '全部',
+  'index.reset': '清空筛选',
+  'index.count': '显示 {shown} / {total} 条',
+  'index.listAria': '筛选并排序后的记录列表',
+  'index.toolsAria': '筛选条件',
+  'index.emptyTitle': '没有符合条件的记录',
+  'index.emptyHint': '减少一两个筛选条件，或清空后重新挑选。',
+  'index.revised': '修订',
+  'index.revisedOn': '修订于 {date}',
+  'index.reading': '约 {minutes} 分钟',
 
   /* — 关于页 — */
   'about.metaTitle': '关于 · 静态空洞的观测站',
@@ -129,6 +164,8 @@ export const zh = {
   'model.progress': '望远镜转动进程',
   'stage.recorderLabel': '开盘式磁带记录仪三维线框模型，两个卷盘缓慢转动。',
   'stage.cassetteLabel': '磁带三维线框模型。',
+  'stage.calabiLabel':
+    '卡拉比–丘流形三维线框模型：五次超曲面切片投影到三维，缓慢自转，并在四维投影之间轻轻摆动。',
   'stage.theodoliteLabel': '经纬仪三维线框模型：架在三脚架上的仪器缓慢水平转动，望远镜上下俯仰。',
   'stage.terrainLabel': '记录信号地形的三维线框模型，只显示顶点和三角形棱线。',
   'stage.beaconLabel':

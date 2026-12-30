@@ -24,3 +24,23 @@
   backdrop-filter: var(--glass-body);
   box-shadow: var(--shadow-glass);
 }
+
+/* Pointer-tracked glow — opt in with `data-glass-glow` (src/lib/glassGlow.ts
+   writes --glass-glow-x/y and data-glass-lit on pointermove). The tint is a
+   radial pool centred on the cursor: bluest right under it, fading to clear,
+   so the panel keeps its neutral glass elsewhere instead of turning all blue. */
+@media (hover: hover) and (pointer: fine) {
+  [data-glass='surface'][data-glass-glow] {
+    background-repeat: no-repeat;
+  }
+
+  [data-glass='surface'][data-glass-glow][data-glass-lit],
+  [data-glass='surface'][data-glass-glow]:has(:focus-visible) {
+    background-image: radial-gradient(
+      circle var(--glass-glow-size) at var(--glass-glow-x, 50%) var(--glass-glow-y, 50%),
+      var(--color-glass-glow) 0%,
+      color-mix(in oklab, var(--color-glass-glow) 40%, transparent) 45%,
+      transparent 100%
+    );
+  }
+}

@@ -24,6 +24,7 @@
   let root = $state<HTMLElement | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
   let noiseCanvas = $state<HTMLCanvasElement | null>(null);
+  let waveCanvas = $state<HTMLCanvasElement | null>(null);
   let ready = $state(false);
 
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -41,7 +42,7 @@
 
   onMount(() => {
     hydrateUi();
-    if (!root || !canvas || !noiseCanvas) return;
+    if (!root || !canvas || !noiseCanvas || !waveCanvas) return;
     const host = root;
 
     const palette = readPalette();
@@ -58,7 +59,7 @@
         isDark: palette.isDark,
       },
     });
-    const noise = new NoiseField(noiseCanvas, palette);
+    const noise = new NoiseField(noiseCanvas, palette, waveCanvas);
     noise.setBaseCanvas(canvas);
 
     const reduced = prefersReducedMotion();
@@ -189,6 +190,7 @@
       themeObserver.disconnect();
       window.removeEventListener('pointermove', onPointerMove);
       document.removeEventListener('visibilitychange', onVisibility);
+      noise.dispose();
     };
   });
 </script>
@@ -196,6 +198,7 @@
 <div class={['astage', 'grid-ground', ready && 'is-ready']} bind:this={root} aria-hidden="true">
   <canvas bind:this={canvas} class="astage__canvas"></canvas>
   <canvas bind:this={noiseCanvas} class="astage__noise"></canvas>
+  <canvas bind:this={waveCanvas} class="astage__noise"></canvas>
 </div>
 
 <style>

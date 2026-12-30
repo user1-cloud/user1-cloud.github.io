@@ -76,6 +76,12 @@ export function initHashNavigation(): void {
     if (isReaderPage()) return;
     const id = readHashId();
     if (!id) return;
+    // While the direct-load boot layer is up, deep-link anchors wait for the
+    // exit choreography instead of scrolling behind the overlay.
+    if (document.documentElement.classList.contains('is-booting')) {
+      window.addEventListener('observatory:boot-done', () => apply(false), { once: true });
+      return;
+    }
     if (frame) window.cancelAnimationFrame(frame);
     frame = window.requestAnimationFrame(() => {
       frame = 0;

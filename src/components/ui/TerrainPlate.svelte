@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { getSignalTerrain, type TerrainArticle } from '@/lib/signal/terrain';
+  import { requestSignalTerrain } from '@/lib/signal/terrainClient';
+  import type { TerrainArticle } from '@/lib/signal/terrain';
 
   interface Props {
     /** Everything the terrain algorithm reads: id, title, tags, excerpt, sections. */
@@ -17,13 +18,33 @@
   $effect(() => {
     const el = canvas;
     if (!el) return;
-    const result = getSignalTerrain(article, { width, height });
-    el.width = result.width;
-    el.height = result.height;
-    const ctx = el.getContext('2d');
-    if (!ctx) return;
-    const image = new ImageData(new Uint8ClampedArray(result.pixels), result.width, result.height);
-    ctx.putImageData(image, 0, 0);
+    let cancelled = false;
+    // Synthesis runs in a Worker (sync fallback) so mounting a list of plates
+    // never blocks the page swap / morph on the main thread. When the bitmap
+    // lands we announce it (bubbling) so the list page can report
+    // `observatory:content-ready` to the boot gate (G6) and leave the loader
+    // only after the visible plates are actually painted.
+    const announce = () => {
+      if (cancelled) return;
+      el.dispatchEvent(new CustomEvent('plate-ready', { bubbles: true }));
+    };
+    void requestSignalTerrain(article, { width, height }).then(
+      (result) => {
+        if (cancelled) return;
+        el.width = result.width;
+        el.height = result.height;
+        const ctx = el.getContext('2d');
+        if (ctx) {
+          const image = new ImageData(new Uint8ClampedArray(result.pixels), result.width, result.height);
+          ctx.putImageData(image, 0, 0);
+        }
+        announce();
+      },
+      () => announce(),
+    );
+    return () => {
+      cancelled = true;
+    };
   });
 </script>
 

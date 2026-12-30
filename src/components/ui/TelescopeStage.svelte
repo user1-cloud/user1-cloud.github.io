@@ -47,6 +47,7 @@
   let root = $state<HTMLElement | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
   let noiseCanvas = $state<HTMLCanvasElement | null>(null);
+  let waveCanvas = $state<HTMLCanvasElement | null>(null);
   let ready = $state(false);
 
   const pointerHandlers: {
@@ -76,7 +77,7 @@
 
   onMount(() => {
     hydrateUi();
-    if (!root || !canvas || !noiseCanvas) return;
+    if (!root || !canvas || !noiseCanvas || !waveCanvas) return;
 
     const palette = readPalette();
     const renderer = new TelescopeRenderer(canvas, model, {
@@ -85,7 +86,7 @@
       muted: palette.muted,
       isDark: palette.isDark,
     });
-    const noise = new NoiseField(noiseCanvas, palette);
+    const noise = new NoiseField(noiseCanvas, palette, waveCanvas);
     noise.setBaseCanvas(canvas);
     root.dataset.spin = '0.0000';
     root.dataset.energy = '0.000';
@@ -348,6 +349,7 @@
       window.removeEventListener('resize', updateSize);
       window.removeEventListener('pointermove', onPointerMove);
       document.removeEventListener('visibilitychange', onVisibility);
+      noise.dispose();
     };
   });
 </script>
@@ -364,6 +366,7 @@
   ></canvas>
 
   <canvas bind:this={noiseCanvas} class="stage__noise" aria-hidden="true"></canvas>
+  <canvas bind:this={waveCanvas} class="stage__noise" aria-hidden="true"></canvas>
 
   <!-- Static schematic before hydration (and for no-JS browsers). -->
   <svg class="stage__fallback" viewBox="0 0 600 620" fill="none" aria-hidden="true">

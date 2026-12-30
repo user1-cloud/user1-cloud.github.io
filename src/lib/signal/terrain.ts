@@ -811,6 +811,13 @@ export function renderSignalTerrain(
 
 const terrainCache = new Map<string, TerrainResult>();
 
+/** Cache identity shared by the main thread and the worker client. */
+export function terrainCacheKey(article: TerrainArticle, options: TerrainOptions = {}): string {
+  const width = options.width ?? 320;
+  const height = options.height ?? 400;
+  return `${article.id}:${article.title.length}:${article.excerpt.length}:${article.sections.length}:${width}x${height}`;
+}
+
 /** Cached generator result; callers must treat the returned buffers as read-only. */
 export function getSignalTerrain(
   article: TerrainArticle,
@@ -818,7 +825,7 @@ export function getSignalTerrain(
 ): TerrainResult {
   const width = options.width ?? 320;
   const height = options.height ?? 400;
-  const cacheKey = `${article.id}:${article.title.length}:${article.excerpt.length}:${article.sections.length}:${width}x${height}`;
+  const cacheKey = terrainCacheKey(article, { width, height });
   const cached = terrainCache.get(cacheKey);
   if (cached) return cached;
   const result = renderSignalTerrain(article, { width, height });

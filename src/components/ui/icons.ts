@@ -12,6 +12,7 @@ export type StrokeIconName =
   | 'bolt'
   | 'arrow-down'
   | 'arrow-up'
+  | 'arrow-right'
   | 'moon'
   | 'sun'
   | 'user'
@@ -26,7 +27,7 @@ export type StrokeIconName =
   | 'mail'
   | 'search'
   | 'close'
-  | 'station'
+  | 'about'
   | 'beacon'
   | 'language';
 
@@ -57,6 +58,7 @@ export const ICON_PATHS: Record<StrokeIconName, readonly string[]> = {
   bolt: ['M13.4 2.6 6.2 13.3h4.3l-.9 8.1 7.9-11.1h-4.4l.3-7.7Z'],
   'arrow-down': ['M12 4.5v14.2M6.2 13l5.8 5.8L17.8 13'],
   'arrow-up': ['M12 19.5V5.3M6.2 11l5.8-5.8L17.8 11'],
+  'arrow-right': ['M4.5 12h14.2M13 6.2l5.8 5.8L13 17.8'],
   moon: ['M19.6 14.6A8.1 8.1 0 0 1 9.4 4.4a8.4 8.4 0 1 0 10.2 10.2Z'],
   sun: [
     'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8',
@@ -84,12 +86,10 @@ export const ICON_PATHS: Record<StrokeIconName, readonly string[]> = {
     'M7.8 10.8h1.5l1-2.1 1.2 4.1 1-2h1.3',
   ],
   close: ['M6 6l12 12M18 6 6 18'],
-  station: [
-    'M4.4 19.4h15.2',
-    'M6.6 19.4v-5.8h10.8v5.8',
-    'M5.2 13.6a6.8 6.8 0 0 1 13.6 0',
-    'M12 6.9V4.2',
-    'M12 7.2 14.8 8.4',
+  about: [
+    'M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6',
+    'M12 7.6v.5',
+    'M12 11.3v5.1',
   ],
   beacon: [
     'M12 4.6a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4',

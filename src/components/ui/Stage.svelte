@@ -21,9 +21,34 @@
     type StageScene,
   } from '@/lib/wireframe/stageRenderer';
   import { PANEL_MODEL_OF, type PanelPageKind, type StagePageConfig } from '@/lib/stageConfig';
+  import { GPU_KIND, type GpuModelData } from '@/lib/wireframe/gpuStageData';
   import { hydrateUi } from '@/state/ui.svelte';
 
   const DEG = Math.PI / 180;
+
+  /** Pack multi-part meshes into one local-space vertex stream + part ids. */
+  function packGpuParts(
+    kind: number,
+    parts: readonly Float32Array[],
+    consts: readonly number[],
+    slice: Float32Array | null = null,
+  ): GpuModelData {
+    let total = 0;
+    for (const p of parts) total += p.length / 3;
+    const positions = new Float32Array(total * 3);
+    const ids = new Float32Array(total);
+    let vertexOffset = 0;
+    let floatOffset = 0;
+    for (let part = 0; part < parts.length; part += 1) {
+      const src = parts[part]!;
+      const count = src.length / 3;
+      positions.set(src, floatOffset);
+      ids.fill(part, vertexOffset, vertexOffset + count);
+      vertexOffset += count;
+      floatOffset += src.length;
+    }
+    return { kind, count: total, positions, parts: ids, slice, consts };
+  }
 
   /**
    * Home loads only the telescope. Every other wireframe (recorder, cassette,
@@ -42,6 +67,11 @@
         edges: () => collectEdges([recorder.deck, recorder.leftReel, recorder.rightReel]),
         write: (azimuth, pitch, _angle, spin, out) =>
           mod.writeRecorderWorld(recorder, azimuth, pitch, spin, out),
+        gpu: packGpuParts(
+          GPU_KIND.recorder,
+          [recorder.deck.positions, recorder.leftReel.positions, recorder.rightReel.positions],
+          [mod.REEL_X, mod.REEL_Y, mod.REEL_MOUNT_Z],
+        ),
       };
     },
     cassette: async () => {
@@ -55,6 +85,14 @@
         edges: () => collectEdges([cassette.mesh]),
         write: (azimuth, pitch, _angle, _spin, out) =>
           mod.writeCassetteWorld(cassette, azimuth, pitch, out),
+        gpu: {
+          kind: GPU_KIND.cassette,
+          count: cassette.vertexCount,
+          positions: cassette.mesh.positions,
+          parts: null,
+          slice: null,
+          consts: [],
+        },
       };
     },
     theodolite: async () => {
@@ -68,6 +106,36 @@
         edges: () => collectEdges([theodolite.tripod, theodolite.alidade, theodolite.telescope]),
         write: (azimuth, pitch, _angle, spin, out) =>
           mod.writeTheodoliteWorld(theodolite, azimuth, pitch, spin, out),
+        gpu: packGpuParts(
+          GPU_KIND.theodolite,
+          [
+            theodolite.tripod.positions,
+            theodolite.alidade.positions,
+            theodolite.telescope.positions,
+          ],
+          [mod.ALIDADE_Y, mod.PIVOT_Y],
+        ),
+      };
+    },
+    calabi: async () => {
+      const mod = await import('@/lib/calabi/mesh');
+      const calabi = mod.buildCalabiYau();
+      const rest = new Float32Array(calabi.vertexCount * 3);
+      mod.writeCalabiWorld(calabi, 18 * DEG, -36 * DEG, 0, rest);
+      return {
+        count: calabi.vertexCount,
+        rest,
+        edges: () => collectEdges([calabi.mesh]),
+        write: (azimuth, pitch, _angle, spin, out) =>
+          mod.writeCalabiWorld(calabi, azimuth, pitch, spin, out),
+        gpu: {
+          kind: GPU_KIND.calabi,
+          count: calabi.vertexCount,
+          positions: calabi.mesh.positions,
+          parts: null,
+          slice: calabi.slice,
+          consts: [],
+        },
       };
     },
   };
@@ -103,6 +171,16 @@
    * Kept below HOME_SPIN_ENERGY_FLOOR so it never energises the home noise field.
    */
   const MODEL_BIAS_SPIN = 0.012;
+  /** Idle turntable speed for non-home models (rad/s). */
+  const NON_HOME_SPIN = 0.05;
+  /**
+   * After the direct-load loader finishes (`observatory:boot-done`), the model
+   * rotation eases in from standstill over this many ms instead of already
+   * turning behind the loader / jumping straight to full speed. During the
+   * loader the model stays completely still, so the ∞ dots and edge tracing
+   * also stay pixel-aligned with the Stage frame they were sampled from.
+   */
+  const MODEL_SPIN_RAMP_MS = 1800;
   /** Frame-rate-independent smoothing time for easing actual spin speed toward the wheel target (s). */
   const HOME_SPIN_EASE_TIME = 0.28;
   /** Slight damping: time constant for the wheel-set spin speed to bleed off at rest (s). */
@@ -137,9 +215,10 @@
   let root = $state<HTMLElement | null>(null);
   let canvas = $state<HTMLCanvasElement | null>(null);
   let noiseCanvas = $state<HTMLCanvasElement | null>(null);
+  let waveCanvas = $state<HTMLCanvasElement | null>(null);
   let ready = $state(false);
   let activeModelKind = $state<
-    'telescope' | 'recorder' | 'cassette' | 'theodolite' | 'terrain' | 'beacon'
+    'telescope' | 'recorder' | 'cassette' | 'calabi' | 'theodolite' | 'terrain' | 'beacon'
   >('telescope');
   const canvasLabel = $derived(
     activeModelKind === 'beacon'
@@ -148,11 +227,13 @@
         ? t('stage.recorderLabel')
         : activeModelKind === 'cassette'
           ? t('stage.cassetteLabel')
-          : activeModelKind === 'theodolite'
-            ? t('stage.theodoliteLabel')
-            : activeModelKind === 'terrain'
-              ? t('stage.terrainLabel')
-              : undefined,
+          : activeModelKind === 'calabi'
+            ? t('stage.calabiLabel')
+            : activeModelKind === 'theodolite'
+              ? t('stage.theodoliteLabel')
+              : activeModelKind === 'terrain'
+                ? t('stage.terrainLabel')
+                : undefined,
   );
 
   const pointerHandlers: {
@@ -219,6 +300,7 @@
           (parsed.kind === 'home' ||
             parsed.kind === 'record' ||
             parsed.kind === 'archive' ||
+            parsed.kind === 'index' ||
             parsed.kind === 'about' ||
             parsed.kind === 'beacon' ||
             (parsed.kind === 'article' && parsed.article))
@@ -244,19 +326,48 @@
 
   onMount(() => {
     hydrateUi();
-    if (!root || !canvas || !noiseCanvas) return;
+    if (!root || !canvas || !noiseCanvas || !waveCanvas) return;
     const host = root;
 
     const palette = readPalette();
     const telescope = buildRadioTelescope();
     const renderer = createStageRenderer(canvas, telescope, toRendererPalette(palette));
-    const noise = new NoiseField(noiseCanvas, palette);
+    const noise = new NoiseField(noiseCanvas, palette, waveCanvas);
     // Touch devices: keep the noise overlay at 1x and drop its blurred shadows.
     const coarsePointer =
       typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
     const noiseDprCap = coarsePointer ? 1 : 2;
     noise.lowPower = coarsePointer;
     noise.setBaseCanvas(canvas);
+
+    // Expose the current frame's projected vertices and model edges for the
+    // boot loader: the ∞ dots land on the vertices and the settle phase strokes
+    // the same edges (slot indices are shared with projectedVertices()).
+    const stageHandle = {
+      projectedVertices: () => renderer.getProjectedVertices(),
+      projectedEdges: () => renderer.getProjectedEdges(),
+      gpuInfo: () => renderer.debugGpuInfo(),
+    };
+    (
+      window as unknown as { __observatoryStage?: typeof stageHandle }
+    ).__observatoryStage = stageHandle;
+
+    // Noise layer presence: direct loads start hidden (it gathers in after the
+    // loader exits); beacon keeps it out and leaving beacon gathers it back.
+    let noiseBootPending = document.documentElement.classList.contains('is-booting');
+    let noiseHiddenForBeacon = false;
+    // Model rotation stays frozen while the loader is up and only ramps in
+    // gradually once the loading animation has finished (see tick()).
+    let modelSpinGateReleased = !noiseBootPending;
+    let modelSpinElapsed = modelSpinGateReleased ? MODEL_SPIN_RAMP_MS : 0;
+    const onBootDone = () => {
+      if (!document.documentElement.classList.contains('is-booting')) {
+        noiseBootPending = false;
+        modelSpinGateReleased = true;
+        if (pageKind !== 'beacon' && !noiseHiddenForBeacon) noise.setPresence(1);
+      }
+    };
+    window.addEventListener('observatory:boot-done', onBootDone);
 
     const terrainCache = new Map<string, TerrainMeshModel>();
     const modelJobs = new Map<PanelModelKind, Promise<void>>();
@@ -532,11 +643,11 @@
     const startTransition = (next: StageScene, initial: boolean) => {
       let prev: StageScene;
       if (initial) {
-        if (next.model.kind === 'terrain') {
-          prev = { view: 'article', model: { kind: 'telescope' } };
-        } else {
-          prev = next;
-        }
+        // Direct load: there is no previous page, so start from the target
+        // scene itself. In particular an article page must present its terrain
+        // immediately (no telescope→terrain intro), matching what the boot
+        // loader's ∞ dots land on.
+        prev = next;
       } else {
         prev = activeScene;
       }
@@ -657,7 +768,13 @@
       }
       // Every other page is the shared `panel` class; the page only picks the model.
       const panelKind: PanelPageKind =
-        config.kind === 'record' ? 'record' : config.kind === 'archive' ? 'archive' : 'about';
+        config.kind === 'record'
+          ? 'record'
+          : config.kind === 'archive'
+            ? 'archive'
+            : config.kind === 'index'
+              ? 'index'
+              : 'about';
       const modelKind = PANEL_MODEL_OF[panelKind];
       await ensureModel(modelKind);
       return { view: 'panel', model: { kind: modelKind } };
@@ -676,6 +793,8 @@
       let job: Promise<unknown> | null = null;
       if (path === '/articles/' || path === '/articles') {
         job = ensureModel('recorder');
+      } else if (path.startsWith('/articles/archive/index')) {
+        job = ensureModel('calabi');
       } else if (path.startsWith('/articles/archive')) {
         job = ensureModel('cassette');
       } else if (path.startsWith('/about')) {
@@ -702,6 +821,11 @@
     };
 
     let configSeq = 0;
+    /** False only until the first page's scene has resolved: the Stage must not
+     *  paint its default home telescope (or fire stage-ready) before the real
+     *  page model is known, otherwise the boot loader's dot landing would lock
+     *  onto the telescope even on article pages. */
+    let initialSceneReady = false;
 
     const applyConfig = async (initial: boolean) => {
       const seq = (configSeq += 1);
@@ -711,7 +835,14 @@
       try {
         nextScene = await sceneForConfig(config);
       } catch (error) {
-        if (seq === configSeq) console.warn('[stage] background model failed to load', error);
+        if (seq === configSeq) {
+          console.warn('[stage] background model failed to load', error);
+          // Let the page fall back to the default model instead of hanging the
+          // boot gate on `stage-ready`.
+          initialSceneReady = true;
+          forceRender = true;
+          wake();
+        }
         return;
       }
       // A newer navigation superseded this one while its model was loading.
@@ -764,8 +895,27 @@
         pageKind = nextKind;
       }
       // The beacon survey is a clean 3D terrain plate: remove the paper noise,
-      // drifting blocks and radio-wave interference behind the contours.
-      if (noiseCanvas) noiseCanvas.style.display = nextKind === 'beacon' ? 'none' : '';
+      // drifting blocks and radio-wave interference behind the contours — but
+      // let the noise layer break into dots and exit instead of snapping away.
+      if (noiseCanvas) {
+        if (nextKind === 'beacon') {
+          if (noiseHiddenForBeacon) {
+            /* already hidden */
+          } else if (noiseBootPending) {
+            noise.setPresence(0, true);
+            noiseCanvas.style.display = 'none';
+            noiseHiddenForBeacon = true;
+          } else {
+            noise.setPresence(0);
+          }
+        } else if (noiseHiddenForBeacon || noiseCanvas.style.display === 'none') {
+          noiseCanvas.style.display = '';
+          noiseHiddenForBeacon = false;
+          noise.setPresence(noiseBootPending ? 0 : 1);
+        } else if (noiseBootPending) {
+          noise.setPresence(0, true);
+        }
+      }
 
       if (nextKind === 'beacon') {
         if (nextScene.model.kind === 'beacon') beaconField = nextScene.model.field;
@@ -805,12 +955,16 @@
         host.dataset.spin = angle.toFixed(4);
         host.dataset.energy = energy.toFixed(3);
       }
+      if (initial) initialSceneReady = true;
       startTransition(nextScene, initial);
     };
 
     function tick(now: number) {
       rafId = 0;
       if (!inView || document.hidden) return;
+      // First scene not resolved yet: draw nothing so the initial frame (and the
+      // boot loader's projected-vertex snapshot) is the page's own model.
+      if (!initialSceneReady) return;
 
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
@@ -851,7 +1005,14 @@
 
       const previousAngle = angle;
       const previousElevation = homeElevation;
-      if (!reduced) biasAngle += MODEL_BIAS_SPIN * dt;
+      // Rotation ease-in: 0 while the loader covers the page, then smoothstep
+      // from 0 → 1 over MODEL_SPIN_RAMP_MS after `observatory:boot-done`.
+      if (modelSpinGateReleased && modelSpinElapsed < MODEL_SPIN_RAMP_MS) {
+        modelSpinElapsed = Math.min(MODEL_SPIN_RAMP_MS, modelSpinElapsed + dt * 1000);
+      }
+      const spinU = clamp(modelSpinElapsed / MODEL_SPIN_RAMP_MS, 0, 1);
+      const modelSpinRamp = spinU * spinU * (3 - 2 * spinU);
+      if (!reduced) biasAngle += MODEL_BIAS_SPIN * modelSpinRamp * dt;
       let renderAngle = 0;
 
       if (pageKind === 'home') {
@@ -896,7 +1057,7 @@
         }
         renderAngle = angle + biasAngle;
       } else {
-        if (!reduced) angle += dt * 0.05;
+        if (!reduced) angle += dt * NON_HOME_SPIN * modelSpinRamp;
         yaw += (yawTarget - yaw) * (1 - Math.exp(-dt * 3.2));
         renderAngle = angle + yaw + biasAngle;
       }
@@ -992,7 +1153,13 @@
         lastRenderAngle = renderAngle;
         lastRenderElevation = homeElevation;
         lastRenderProgress = progress;
-        if (!ready) ready = true;
+        if (!ready) {
+          ready = true;
+          window.__observatoryStageReady = true;
+          window.dispatchEvent(
+            new CustomEvent('observatory:stage-ready', { detail: { kind: pageKind } }),
+          );
+        }
       }
 
       if (pageKind === 'beacon') {
@@ -1021,6 +1188,20 @@
           anchorX,
           anchorY,
         });
+      } else if (!noiseHiddenForBeacon) {
+        // Let the noise layer finish its dot exit while leaving for /beacon/,
+        // then hide the canvas once it is fully gone.
+        noise.render({
+          time: (now / 1000) % 100000,
+          energy,
+          flow: false,
+          anchorX,
+          anchorY,
+        });
+        if (noise.presence <= 0.002 && noiseCanvas) {
+          noiseCanvas.style.display = 'none';
+          noiseHiddenForBeacon = true;
+        }
       }
 
       if (pageKind === 'home') {
@@ -1569,6 +1750,13 @@
 
     return () => {
       configSeq += 1;
+      window.removeEventListener('observatory:boot-done', onBootDone);
+      if (
+        (window as unknown as { __observatoryStage?: typeof stageHandle }).__observatoryStage ===
+        stageHandle
+      ) {
+        delete (window as unknown as { __observatoryStage?: typeof stageHandle }).__observatoryStage;
+      }
       if (rafId) cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
@@ -1591,6 +1779,7 @@
       canvas?.removeEventListener('click', onBeaconClick);
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('astro:after-swap', onAfterSwap);
+      noise.dispose();
       renderer.dispose();
     };
   });
@@ -1610,6 +1799,7 @@
   ></canvas>
 
   <canvas bind:this={noiseCanvas} class="stage__noise" aria-hidden="true"></canvas>
+  <canvas bind:this={waveCanvas} class="stage__noise" aria-hidden="true"></canvas>
 
   <!-- Static schematic before hydration (home page only; hidden elsewhere via CSS). -->
   <svg class="stage__fallback" viewBox="0 0 600 620" fill="none" aria-hidden="true">

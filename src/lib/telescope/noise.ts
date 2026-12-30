@@ -10,6 +10,8 @@
  *              instrument-blue data fragments.
  */
 
+import { NoiseWaveRenderer, type NoiseWaveLayer } from './noiseWave';
+
 export interface NoisePalette {
   ink: string;
   accent: string;
@@ -156,8 +158,13 @@ function parseColor(
 export class NoiseField {
   /** Skip blur shadows (mobile / low-power): they force slow per-rect CPU blurs. */
   lowPower = false;
+  /** 0 = fully gone, 1 = fully present. Drives enter/leave dot transitions. */
+  presence = 1;
+  private presenceTarget = 1;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly canvas: HTMLCanvasElement;
+  private readonly waveCanvas: HTMLCanvasElement | null;
+  private wave: NoiseWaveRenderer | null = null;
   private baseCanvas: HTMLCanvasElement | null = null;
   private palette: NoisePalette;
   private width = 1;
@@ -171,18 +178,46 @@ export class NoiseField {
   private squareRandom: () => number = seeded(Date.now() & 0xffffffff);
   private lastTime = 0;
 
-  constructor(canvas: HTMLCanvasElement, palette: NoisePalette) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    palette: NoisePalette,
+    waveCanvas: HTMLCanvasElement | null = null,
+  ) {
     const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) throw new Error('Noise canvas 2D is not available');
     this.canvas = canvas;
     this.ctx = ctx;
     this.palette = palette;
     this.squareRandom = seeded((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0);
+    this.waveCanvas = waveCanvas;
+    if (waveCanvas) {
+      // `?noisewave=0` is a diagnostic switch for A/B perf runs; any WebGL2
+      // failure also falls back to the original Canvas2D waveform below.
+      let disabled = false;
+      try {
+        disabled = new URLSearchParams(window.location.search).get('noisewave') === '0';
+      } catch {
+        /* non-browser context */
+      }
+      this.wave = disabled ? null : NoiseWaveRenderer.create(waveCanvas);
+      if (!this.wave) waveCanvas.style.display = 'none';
+    }
+  }
+
+  dispose(): void {
+    this.wave?.dispose();
+    this.wave = null;
   }
 
   setPalette(palette: NoisePalette): void {
     this.palette = palette;
     this.rebuildGrain();
+  }
+
+  /** Request an entrance (target 1) or exit (target 0) of the whole noise field. */
+  setPresence(target: number, immediate = false): void {
+    this.presenceTarget = clamp(target, 0, 1);
+    if (immediate) this.presence = this.presenceTarget;
   }
 
   setBaseCanvas(canvas: HTMLCanvasElement): void {
@@ -304,32 +339,32 @@ export class NoiseField {
       kind = 'slab';
       cols = Math.min(gridCols, (2 + Math.floor(rnd() * 2)) * 4 - Math.floor(rnd() * 2));
       rows = Math.min(gridRows, (2 + Math.floor(rnd() * 2)) * 4 - Math.floor(rnd() * 2));
-      alpha = 0.095 + rnd() * 0.055;
+      alpha = 0.05 + rnd() * 0.03;
       life = 7 + rnd() * 7;
       tone = 'muted';
     } else if (roll < 0.42) {
       kind = 'block';
       cols = 4 + Math.floor(rnd() * 4);
       rows = 4 + Math.floor(rnd() * 4);
-      alpha = 0.07 + rnd() * 0.06;
+      alpha = 0.04 + rnd() * 0.03;
       life = 5.5 + rnd() * 6;
     } else if (roll < 0.72) {
       kind = 'solid';
       cols = 1;
       rows = 1;
-      alpha = 0.78 + rnd() * 0.18;
+      alpha = 0.55 + rnd() * 0.15;
       life = 3 + rnd() * 4;
     } else if (roll < 0.86) {
       kind = 'hollow';
       cols = 1 + Math.floor(rnd() * 2);
       rows = cols;
-      alpha = 0.4 + rnd() * 0.18;
+      alpha = 0.3 + rnd() * 0.14;
       life = 4 + rnd() * 5;
     } else {
       kind = 'tiny';
       cols = 1;
       rows = 1;
-      alpha = 0.16 + rnd() * 0.12;
+      alpha = 0.12 + rnd() * 0.09;
       life = 4.5 + rnd() * 6;
       tone = 'muted';
     }
@@ -385,8 +420,30 @@ export class NoiseField {
     const stepDt = clamp(t - this.lastTime, 0, 0.12);
     this.lastTime = t;
 
+    const pDir = Math.sign(this.presenceTarget - this.presence);
+    if (pDir !== 0) {
+      this.presence = clamp(
+        this.presence + (pDir * stepDt) / (pDir > 0 ? 1.15 : 0.9),
+        0,
+        1,
+      );
+    }
+    const presence = this.presence;
+    const amb = smoothstep(0, 1, presence);
+    const A = (v: number) => v * amb;
+
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    const waveGpuReady = this.wave !== null && presence > 0.002;
+    if (this.waveCanvas) {
+      const display = waveGpuReady ? '' : 'none';
+      if (this.waveCanvas.style.display !== display) this.waveCanvas.style.display = display;
+    }
+    if (presence <= 0.002 && this.presenceTarget <= 0) {
+      this.wave?.clear();
+      ctx.globalAlpha = 1;
+      return;
+    }
 
     /* ---- induced: glitch slices copied from the model canvas ---- */
     if (this.baseCanvas && e > 0.16) {
@@ -397,10 +454,10 @@ export class NoiseField {
         const sy = (0.08 + hash(seedBase, 1) * 0.82) * h;
         const sh = 3 + hash(seedBase, 2) * (5 + e * 11);
         const shift = (hash(seedBase, 3) - 0.5) * 2 * (6 + e * 26);
-        ctx.globalAlpha = 0.55 + e * 0.35;
+        ctx.globalAlpha = A(0.55 + e * 0.35);
         ctx.drawImage(this.baseCanvas, 0, sy * dpr, w * dpr, sh * dpr, shift, sy, w, sh);
         if (hash(seedBase, 4) > 0.45) {
-          ctx.globalAlpha = 0.16 + e * 0.22;
+          ctx.globalAlpha = A(0.16 + e * 0.22);
           ctx.fillStyle = hash(seedBase, 5) > 0.72 ? accent : ink;
           ctx.fillRect(shift + hash(seedBase, 6) * w * 0.75, sy, 14 + hash(seedBase, 7) * 58, 1.4);
         }
@@ -420,12 +477,21 @@ export class NoiseField {
       const fadeOut = clamp((1 - progress) / 0.18, 0, 1);
       const easeIn = fadeIn * fadeIn * (3 - 2 * fadeIn);
       const easeOut = fadeOut * fadeOut * (3 - 2 * fadeOut);
-      const envelope = Math.min(easeIn, easeOut);
-      const grow = 0.86 + 0.14 * easeIn;
       const fullW = slot.cols * this.unit;
       const fullH = slot.rows * this.unit;
       const x = slot.col * this.unit;
       const y = slot.row * this.unit;
+      // Block-by-block enter/leave: a diagonal sweep from top-left to
+      // bottom-right. Each slot's state is a pure function of the continuous
+      // `presence` value, so interrupting mid-way (presence reverses) resumes
+      // smoothly from wherever every block currently is.
+      const sweep = clamp((x + y) / Math.max(1, w + h), 0, 1);
+      const pDelay = sweep * 0.5;
+      const pRaw = clamp((presence - pDelay) / 0.5, 0, 1);
+      if (pRaw <= 0.001) continue;
+      const pQ = pRaw * pRaw * (3 - 2 * pRaw);
+      const envelope = Math.min(easeIn, easeOut) * pQ;
+      const grow = (0.72 + 0.28 * pQ) * (0.86 + 0.14 * easeIn);
       const drawW = fullW * grow;
       const drawH = fullH * grow;
       const dx = x + (fullW - drawW) * 0.5;
@@ -435,11 +501,11 @@ export class NoiseField {
       ctx.strokeStyle = ink;
 
       if (slot.kind === 'hollow') {
-        ctx.globalAlpha = clamp(baseAlpha, 0, 0.7);
+        ctx.globalAlpha = clamp(baseAlpha, 0, 0.55);
         ctx.lineWidth = 1.1;
         ctx.strokeRect(dx + 0.5, dy + 0.5, drawW - 1, drawH - 1);
       } else if (slot.kind === 'solid') {
-        ctx.globalAlpha = clamp(baseAlpha, 0, 0.95);
+        ctx.globalAlpha = clamp(baseAlpha, 0, 0.8);
         if (this.lowPower) {
           ctx.fillRect(dx, dy, drawW, drawH);
         } else {
@@ -449,17 +515,17 @@ export class NoiseField {
           ctx.shadowBlur = 0;
         }
       } else if (slot.kind === 'slab' || slot.kind === 'block') {
-        ctx.globalAlpha = clamp(baseAlpha, 0, 0.26);
+        ctx.globalAlpha = clamp(baseAlpha, 0, 0.14);
         if (this.lowPower) {
           ctx.fillRect(dx, dy, drawW, drawH);
         } else {
           ctx.shadowColor = slot.tone === 'muted' ? muted : ink;
-          ctx.shadowBlur = slot.kind === 'slab' ? 12 : 5;
+          ctx.shadowBlur = slot.kind === 'slab' ? 9 : 4;
           ctx.fillRect(dx, dy, drawW, drawH);
           ctx.shadowBlur = 0;
         }
       } else {
-        ctx.globalAlpha = clamp(baseAlpha, 0, 0.4);
+        ctx.globalAlpha = clamp(baseAlpha, 0, 0.3);
         ctx.fillRect(dx, dy, drawW, drawH);
       }
     }
@@ -470,7 +536,7 @@ export class NoiseField {
     ctx.strokeStyle = ink;
     ctx.fillStyle = ink;
     ctx.lineWidth = 1;
-    ctx.globalAlpha = 0.2;
+    ctx.globalAlpha = A(0.2);
     const ry = flow ? 10 : 14;
     const rh = flow ? 10 : 12;
     ctx.strokeRect(9.5, ry + 0.5, w - 19, rh);
@@ -487,7 +553,7 @@ export class NoiseField {
       }
       cursorX = x2;
     }
-    ctx.globalAlpha = 0.14;
+    ctx.globalAlpha = A(0.14);
     ctx.beginPath();
     for (let x = 12; x < w - 12; x += 5) {
       const tick = 1.5 + hash(x, 17) * 3;
@@ -497,13 +563,13 @@ export class NoiseField {
     ctx.stroke();
 
     // Faint horizontal dotted measurement rows and vertical station guides.
-    ctx.globalAlpha = 0.15;
+    ctx.globalAlpha = A(0.15);
     ctx.beginPath();
     for (const rowY of [0.18, 0.36, 0.81]) {
       for (let x = 6; x < w; x += 5) ctx.rect(x, Math.round(h * rowY), 1, 1);
     }
     ctx.fill();
-    ctx.globalAlpha = 0.13;
+    ctx.globalAlpha = A(0.13);
     ctx.setLineDash([1, 5]);
     ctx.beginPath();
     ctx.moveTo(0, waveY);
@@ -520,7 +586,7 @@ export class NoiseField {
 
     /* ---- ambient: slow horizontal scanner line ---- */
     const scanY = ((t * 0.032) % 1) * h;
-    ctx.globalAlpha = this.palette.isDark ? 0.07 : 0.055;
+    ctx.globalAlpha = A(this.palette.isDark ? 0.07 : 0.055);
     ctx.fillStyle = ink;
     ctx.fillRect(0, scanY, w, 1);
 
@@ -544,7 +610,7 @@ export class NoiseField {
       const px = x * w;
       const py = y * h;
       const size = p.size * (p.kind === 2 ? 1.3 : 1);
-      ctx.globalAlpha = (this.palette.isDark ? 0.34 : 0.28) * twinkle;
+      ctx.globalAlpha = A((this.palette.isDark ? 0.34 : 0.28) * twinkle);
       ctx.rect(px, py, size, size);
     }
     ctx.fill();
@@ -553,7 +619,7 @@ export class NoiseField {
     ctx.lineWidth = 1;
     for (const p of hollows) {
       const twinkle = 0.5 + 0.5 * Math.sin(t * p.speed + p.phase);
-      ctx.globalAlpha = 0.2 + twinkle * 0.25;
+      ctx.globalAlpha = A(0.2 + twinkle * 0.25);
       ctx.beginPath();
       ctx.arc(p.x * w, p.y * h, 2.4 + p.size * 0.7, 0, TAU);
       ctx.stroke();
@@ -561,11 +627,11 @@ export class NoiseField {
 
     if (accents.length) {
       ctx.fillStyle = accent;
-      ctx.globalAlpha = 0.5 + e * 0.3;
+      ctx.globalAlpha = A(0.5 + e * 0.3);
       ctx.beginPath();
       for (const p of accents) {
         const twinkle = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * p.speed * 1.4 + p.phase));
-        ctx.globalAlpha = (0.35 + e * 0.35) * twinkle;
+        ctx.globalAlpha = A((0.35 + e * 0.35) * twinkle);
         ctx.rect(p.x * w - 1.2, p.y * h - 1.2, 2.6, 2.6);
       }
       ctx.fill();
@@ -580,7 +646,7 @@ export class NoiseField {
         const radius = 14 + phase * maxR;
         const alpha = (1 - phase) * e * 0.44;
         if (alpha < 0.015) continue;
-        ctx.globalAlpha = alpha;
+        ctx.globalAlpha = A(alpha);
         ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.arc(anchorX, anchorY, radius, 0, TAU);
@@ -618,7 +684,7 @@ export class NoiseField {
       ? [0.95, 0.15, 0.7, 0.2, 0.9, 0.17, 0.66, 0.22]
       : [0.95, 0.14, 0.64, 0.2, 0.9, 0.16, 0.76, 0.24, 0.92, 0.18, 0.68, 0.22, 0.88, 0.15];
     const zoneCount = zonePattern.length;
-    const layerDefs = flow
+    const layerDefs: NoiseWaveLayer[] = flow
       ? [
           { offset: 0, swing: 1, swell: 1, jag: 1, line: 1.1, alpha: 0.68, tone: 'ink' },
           { offset: 5, swing: 0.94, swell: 1.04, jag: 0.9, line: 0.85, alpha: 0.44, tone: 'ink' },
@@ -639,6 +705,36 @@ export class NoiseField {
           { offset: 14, swing: 1.22, swell: 1.1, jag: 0.6, line: 0.64, alpha: 0.15, tone: 'muted' },
         ];
     const layerCount = layerDefs.length;
+
+    // GPU path: waveform samples, capsule strokes, seed heads and station dots
+    // are rendered into the sibling WebGL canvas. The CPU closures below stay
+    // defined for the Canvas2D fallback (`?noisewave=0`, no WebGL2, lost context).
+    let waveGpuOk = false;
+    if (this.wave && presence > 0.002) {
+      waveGpuOk = this.wave.render({
+        time: t,
+        energy: e,
+        flow,
+        presence,
+        amb,
+        width: w,
+        height: h,
+        dpr,
+        waveY,
+        step,
+        points,
+        swing,
+        swellAmp,
+        jagAmp,
+        zonePattern,
+        layers: layerDefs,
+        palette: this.palette,
+      });
+      if (!waveGpuOk) {
+        this.wave = null;
+        if (this.waveCanvas) this.waveCanvas.style.display = 'none';
+      }
+    }
 
     /* Zone field: the trace is cut into short segments with smoothly blended
        "temperaments" (quiet / busy). Quiet segments stay nearly flat; hot ones
@@ -703,24 +799,66 @@ export class NoiseField {
       return waveY + spec.offset * (1 + e * 0.5) + drift + swell + jag + burst + idle;
     };
 
-    ctx.save();
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    for (let layer = layerCount - 1; layer >= 0; layer -= 1) {
-      const spec = layerDefs[layer]!;
-      ctx.beginPath();
-      for (let i = 0; i < points; i += 1) {
-        const x = i * step;
-        const y = traceY(i / (points - 1), layer);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+    if (!waveGpuOk) {
+      // Enter / leave: each trace picks a handful of seed points at random along
+      // the line; every seed grows a visible segment to both sides until the
+      // expanding segments merge into the full waveform. Everything is a pure
+      // function of the continuous `presence`, so reversing mid-way (interrupting)
+      // retracts the segments smoothly back toward their seeds.
+      const seedCount = w < 720 ? 3 : 4;
+      const seedSalt = 0x51ed;
+      const headFade = 1 - smoothstep(0.82, 0.97, presence);
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      for (let layer = layerCount - 1; layer >= 0; layer -= 1) {
+        const spec = layerDefs[layer]!;
+        const layerDelay = layer * 0.05;
+        const span = Math.max(0.2, 1 - layerDelay - 0.3);
+        ctx.beginPath();
+        const heads: Array<[number, number]> = [];
+        for (let j = 0; j < seedCount; j += 1) {
+          const base = (j + 0.5) / seedCount;
+          const jitter = (hash(j, layer, seedSalt) - 0.5) * (0.62 / seedCount);
+          const nx = clamp(base + jitter, 0.02, 0.98);
+          const delay = layerDelay + hash(j + 17, layer, seedSalt) * 0.3;
+          const p = clamp((presence - delay) / span, 0, 1);
+          if (p <= 0.001) continue;
+          const pe = p * p * (3 - 2 * p);
+          const radius = pe * (1.5 / seedCount);
+          const xL = Math.max(0, nx - radius);
+          const xR = Math.min(1, nx + radius);
+          const iMin = Math.max(0, Math.floor(xL * (points - 1)));
+          const iMax = Math.min(points - 1, Math.ceil(xR * (points - 1)));
+          ctx.moveTo(iMin * step, traceY(iMin / (points - 1), layer));
+          for (let i = iMin + 1; i <= iMax; i += 1) {
+            ctx.lineTo(i * step, traceY(i / (points - 1), layer));
+          }
+          if (headFade > 0.01) {
+            heads.push([xL, p], [xR, p]);
+          }
+        }
+        ctx.strokeStyle = spec.tone === 'ink' ? ink : muted;
+        ctx.lineWidth = spec.line + e * (layer === 0 ? 0.25 : 0.12);
+        ctx.globalAlpha = A(spec.alpha + e * (layer === 0 ? 0.24 : 0.18));
+        ctx.stroke();
+        // Small square "heads" lead each growing segment and fade out once the
+        // segments have merged into the continuous trace.
+        if (heads.length > 0) {
+          ctx.fillStyle = spec.tone === 'ink' ? ink : muted;
+          const hs = 3.2;
+          for (const [hx, hp] of heads) {
+            const fadeIn = smoothstep(0, 0.16, hp);
+            if (fadeIn <= 0.01) continue;
+            ctx.globalAlpha = clamp(A((spec.alpha + e * 0.15) * 1.3) * fadeIn * headFade, 0, 0.95);
+            const px = hx * (points - 1) * step;
+            const py = traceY(hx, layer);
+            ctx.fillRect(px - hs / 2, py - hs / 2, hs, hs);
+          }
+        }
       }
-      ctx.strokeStyle = spec.tone === 'ink' ? ink : muted;
-      ctx.lineWidth = spec.line + e * (layer === 0 ? 0.25 : 0.12);
-      ctx.globalAlpha = spec.alpha + e * (layer === 0 ? 0.24 : 0.18);
-      ctx.stroke();
+      ctx.restore();
     }
-    ctx.restore();
 
     /* ---- survey grid: dotted rows + dotted station columns across the band ---- */
     ctx.save();
@@ -729,12 +867,12 @@ export class NoiseField {
     const band = flow ? 62 : 118;
     for (const off of [-72, -44, 34, 62]) {
       const ry = Math.round(waveY + off * (flow ? 0.62 : 1)) + 0.5;
-      ctx.globalAlpha = 0.2;
+      ctx.globalAlpha = A(0.2);
       ctx.beginPath();
       for (let x = 5; x < w; x += 5) ctx.rect(x, ry, 1, 1);
       ctx.fill();
     }
-    ctx.globalAlpha = 0.12;
+    ctx.globalAlpha = A(0.12);
     ctx.beginPath();
     const cols = flow ? [0.16, 0.49, 0.84] : [0.08, 0.19, 0.33, 0.46, 0.59, 0.73, 0.87, 0.95];
     for (const g of cols) {
@@ -747,30 +885,32 @@ export class NoiseField {
     const dotSeed = 0xd07;
     const dotStep = flow ? 13 : 9;
     const dotCount = Math.floor(w / dotStep);
-    for (let k = 0; k <= dotCount; k += 1) {
-      const jitter = (hash(k, 3, dotSeed) - 0.5) * dotStep * 0.6;
-      const nx = clamp((k * dotStep + jitter) / w, 0.004, 0.996);
-      const cluster = 0.5 + 0.5 * fbm2(nx * 6.2, t * 0.06, dotSeed, 2);
-      const zone = zoneAt(nx, 0);
-      const density = smoothstep(0.34, 0.82, cluster) * (0.22 + 0.78 * zone);
-      if (hash(k, 11, dotSeed) > 0.06 + (0.58 + 0.36 * e) * density) continue;
-      const layer = hash(k, 13, dotSeed) > 0.76 ? 1 : 0;
-      const x = nx * w;
-      const y = traceY(nx, layer);
-      const roll = hash(k, 17, dotSeed);
-      if (roll > 0.9) {
-        ctx.globalAlpha = 0.48 + 0.3 * density + e * 0.1;
-        ctx.lineWidth = 0.9;
-        ctx.beginPath();
-        ctx.arc(x, y, 1.8 + hash(k, 19, dotSeed) * 1.6, 0, TAU);
-        ctx.stroke();
-      } else {
-        const r =
-          0.85 + Math.pow(hash(k, 23, dotSeed), 2.2) * (1.9 + e * 0.8) + (roll > 0.8 ? 0.9 : 0);
-        ctx.globalAlpha = 0.62 + 0.3 * density + e * 0.08;
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, TAU);
-        ctx.fill();
+    if (!waveGpuOk) {
+      for (let k = 0; k <= dotCount; k += 1) {
+        const jitter = (hash(k, 3, dotSeed) - 0.5) * dotStep * 0.6;
+        const nx = clamp((k * dotStep + jitter) / w, 0.004, 0.996);
+        const cluster = 0.5 + 0.5 * fbm2(nx * 6.2, t * 0.06, dotSeed, 2);
+        const zone = zoneAt(nx, 0);
+        const density = smoothstep(0.34, 0.82, cluster) * (0.22 + 0.78 * zone);
+        if (hash(k, 11, dotSeed) > 0.06 + (0.58 + 0.36 * e) * density) continue;
+        const layer = hash(k, 13, dotSeed) > 0.76 ? 1 : 0;
+        const x = nx * w;
+        const y = traceY(nx, layer);
+        const roll = hash(k, 17, dotSeed);
+        if (roll > 0.9) {
+          ctx.globalAlpha = A(0.48 + 0.3 * density + e * 0.1);
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.arc(x, y, 1.8 + hash(k, 19, dotSeed) * 1.6, 0, TAU);
+          ctx.stroke();
+        } else {
+          const r =
+            0.85 + Math.pow(hash(k, 23, dotSeed), 2.2) * (1.9 + e * 0.8) + (roll > 0.8 ? 0.9 : 0);
+          ctx.globalAlpha = A(0.62 + 0.3 * density + e * 0.08);
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, TAU);
+          ctx.fill();
+        }
       }
     }
     // Loose specks scattered through the band.
@@ -778,7 +918,7 @@ export class NoiseField {
       const dx = hash(k, 31, dotSeed) * w;
       const dy = waveY + (hash(k, 37, dotSeed) - 0.5) * band * 2.1;
       const r = 0.8 + hash(k, 41, dotSeed) * 1.5;
-      ctx.globalAlpha = 0.18 + hash(k, 43, dotSeed) * 0.26;
+      ctx.globalAlpha = A(0.18 + hash(k, 43, dotSeed) * 0.26);
       ctx.beginPath();
       ctx.arc(dx, dy, r, 0, TAU);
       ctx.fill();
@@ -800,7 +940,7 @@ export class NoiseField {
           : (hash(seed, 5) * 0.62 + 0.12) * h;
         const bw = 2 + hash(seed, 6) * 9;
         const bh = 1.5 + hash(seed, 7) * 3;
-        ctx.globalAlpha = (0.2 + hash(seed, 8) * 0.5) * Math.min(1, e * 1.6);
+        ctx.globalAlpha = A((0.2 + hash(seed, 8) * 0.5) * Math.min(1, e * 1.6));
         ctx.rect(bx, by, bw, bh);
       }
       ctx.fill();
@@ -814,7 +954,7 @@ export class NoiseField {
         const spread = (hash(seed, 2) - 0.5) * (14 + e * 46);
         const sy = waveY + spread;
         const s = 1 + hash(seed, 3) * 1.7;
-        ctx.globalAlpha = (0.25 + hash(seed, 4) * 0.45) * e;
+        ctx.globalAlpha = A((0.25 + hash(seed, 4) * 0.45) * e);
         ctx.rect(sx, sy, s, s);
       }
       ctx.fill();
@@ -827,7 +967,7 @@ export class NoiseField {
         const seed = frameSlot * 67 + k * 37 + 19;
         const sx = hash(seed, 1) * w;
         const sy = waveY + (hash(seed, 2) - 0.5) * (20 + e * 34);
-        ctx.globalAlpha = 0.42 + hash(seed, 3) * 0.38;
+        ctx.globalAlpha = A(0.42 + hash(seed, 3) * 0.38);
         ctx.rect(sx, sy, 3 + hash(seed, 4) * 7, 1.8);
       }
       ctx.fill();
@@ -839,7 +979,7 @@ export class NoiseField {
       const mx = (0.18 + hash(markerSeed, k, 1) * 0.76) * w;
       const my = (0.08 + hash(markerSeed, k, 2) * 0.74) * h;
       const ms = 3 + Math.floor(hash(markerSeed, k, 3) * 3) * 2;
-      ctx.globalAlpha = 0.36 + 0.2 * Math.sin(t * 0.34 + k * 1.9) + e * 0.2;
+      ctx.globalAlpha = A(0.36 + 0.2 * Math.sin(t * 0.34 + k * 1.9) + e * 0.2);
       ctx.fillStyle = ink;
       ctx.fillRect(mx, my, ms, ms);
     }
@@ -849,7 +989,7 @@ export class NoiseField {
       const gx = Math.floor(hash(Math.floor(t * 11), 3) * 160);
       const gy = Math.floor(hash(Math.floor(t * 11), 9) * 160);
       ctx.save();
-      ctx.globalAlpha = (this.palette.isDark ? 0.52 : 0.58) + e * 0.22;
+      ctx.globalAlpha = A((this.palette.isDark ? 0.52 : 0.58) + e * 0.22);
       ctx.translate(-gx, -gy);
       ctx.fillStyle = this.grainPattern;
       ctx.fillRect(0, 0, w + gx + 2, h + gy + 2);
