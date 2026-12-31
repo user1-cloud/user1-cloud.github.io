@@ -339,23 +339,151 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
       });
 
       const syncLenisToDom = () => {
+        // Any external scroll takes over from a running magnetic crossing.
+        cancelCrossing();
+        returning = false;
         // Scrollbar drags or external jumps can leave Lenis on a stale offset.
         const current = reader.scrollTop;
         if (Math.abs(current - lenis.animatedScroll) > 1) {
           lenis.scrollTo(current, { immediate: true, force: true });
         }
       };
-      const magnetTo = (target: number) => {
+
+      // ── Magnetic crossing (cover → body) ────────────────────────────────
+      // The magnet keeps its ease-in/out carriage from the cover to the body
+      // top. Downward wheel/touch movement arriving during the glide is not
+      // swallowed: it feeds a Lenis-like stream layer riding on top of the
+      // carriage, so the glide's speed eases into the reader's own scrolling
+      // speed instead of dying at the seam. On arrival the remaining velocity
+      // is handed to Lenis, which carries it on and lets it decay gradually —
+      // a dead stop only happens when the reader actually stopped feeding
+      // input (a discrete nudge), which is the magnet's normal landing.
+      const WHEEL_MULT = 0.95;
+      const STREAM_K = 0.085 * 60; // Lenis damping: px/s per px of remaining stream lead
+      const STREAM_SERVO = 10; // 1/s — how quickly stream speed blends toward its target
+      const MAX_STREAM_SPEED = 3600; // px/s cap for the stream layer
+      const CROSS_DURATION = 1.05; // s for a full-viewport crossing (scales with distance)
+      const CROSS_MIN_DURATION = 0.4;
+      const MAGNET_RATE = (t: number) =>
+        t < 0.5 ? 12 * t * t : 12 * (1 - t) * (1 - t); // easeInOutCubic derivative
+      const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      type Crossing = {
+        from: number;
+        to: number;
+        dist: number;
+        duration: number;
+        elapsed: number;
+        // Stream layer: the reader's own downward input, damped like Lenis.
+        streamPos: number;
+        streamVel: number;
+        streamTarget: number;
+        raf: number;
+        last: number;
+      };
+      let crossing: Crossing | null = null;
+      // True while the upswing magnet (body → cover top) owns the scroller.
+      let returning = false;
+
+      const cancelCrossing = () => {
+        if (!crossing) return;
+        window.cancelAnimationFrame(crossing.raf);
+        crossing = null;
+        lenis.unlock();
+        lenis.reset();
+      };
+
+      const feedStream = (px: number) => {
+        if (!crossing || px <= 0) return;
+        crossing.streamTarget += px;
+      };
+
+      const stepCrossing = (now: number) => {
+        const c = crossing;
+        if (!c) return;
+        const dt = Math.min(0.05, Math.max(0.001, (now - c.last) / 1000));
+        c.last = now;
+        c.elapsed += dt;
+
+        // Carriage: the original easeInOutCubic magnet from cover to body top.
+        const s = Math.min(1, c.elapsed / c.duration);
+        const yMagnet = c.from + c.dist * easeMagnet(s);
+        const vMagnet = (c.dist / c.duration) * MAGNET_RATE(s);
+
+        // Stream: target speed from the wheel/touch lead, blended so velocity
+        // changes stay gradual rather than stepping per input event.
+        const vStreamTarget = Math.min(
+          MAX_STREAM_SPEED,
+          Math.max(0, (c.streamTarget - c.streamPos) * STREAM_K),
+        );
+        c.streamVel += (vStreamTarget - c.streamVel) * (1 - Math.exp(-dt * STREAM_SERVO));
+        c.streamPos += c.streamVel * dt;
+
+        const y = Math.min(lenis.limit, yMagnet + c.streamPos);
+
+        if (s >= 1 || y >= c.to) {
+          // Arrived at the body: hand the arrival velocity to Lenis so the
+          // scroll continues at the speed it got here with and eases out.
+          const velocity = Math.max(0, vMagnet + c.streamVel);
+          crossing = null;
+          lenis.unlock();
+          reader.scrollTop = y;
+          lenis.reset();
+          const lead = velocity / STREAM_K;
+          if (lead > 2) {
+            lenis.scrollTo(Math.min(lenis.limit, y + lead), { lerp: 0.085, force: true });
+          }
+          return;
+        }
+
+        reader.scrollTop = y;
+        c.raf = window.requestAnimationFrame(stepCrossing);
+      };
+
+      const startCrossing = () => {
+        if (crossing) return;
         syncLenisToDom();
-        lenis.scrollTo(target, {
+        const from = reader.scrollTop;
+        const to = bodyTop();
+        if (to - from <= 1) return;
+        if (REDUCED_MOTION.matches) {
+          reader.scrollTop = to;
+          syncLenisToDom();
+          return;
+        }
+        // Native scrolling drives the position while the crossing runs; Lenis
+        // follows those scroll events and stays out of wheel/touch input.
+        lenis.reset();
+        lenis.lock();
+        const dist = to - from;
+        crossing = {
+          from,
+          to,
+          dist,
+          duration: Math.max(CROSS_MIN_DURATION, CROSS_DURATION * (dist / Math.max(1, to))),
+          elapsed: 0,
+          streamPos: 0,
+          streamVel: 0,
+          streamTarget: 0,
+          raf: 0,
+          last: performance.now(),
+        };
+        crossing.raf = window.requestAnimationFrame(stepCrossing);
+      };
+      const enterBody = () => startCrossing();
+      const backToHero = () => {
+        syncLenisToDom();
+        returning = true;
+        lenis.scrollTo(0, {
           duration: 1.05,
           easing: easeMagnet,
           lock: true,
           force: true,
+          onComplete: () => {
+            returning = false;
+          },
         });
       };
-      const enterBody = () => magnetTo(bodyTop());
-      const backToHero = () => magnetTo(0);
       const scrollToElement = (element: HTMLElement) => {
         syncLenisToDom();
         lenis.scrollTo(element, {
@@ -406,6 +534,8 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
       signal.addEventListener('abort', () => {
         localeObserver.disconnect();
         clearReadingMode();
+        cancelCrossing();
+        returning = false;
         lenis.destroy();
         if (hudFrame) window.cancelAnimationFrame(hudFrame);
       });
@@ -483,8 +613,10 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
       );
 
       // One magnetic crossing between the title cover and the article card.
-      // Anywhere in the cover region, a downward wheel/touch glides into the
-      // body; just inside the body, an upward gesture glides back to the cover.
+      // Anywhere in the cover region, a downward wheel/touch starts the glide
+      // into the body; just inside the body, an upward gesture glides back to
+      // the cover. Downward input that keeps arriving during the glide feeds
+      // its stream layer (see stepCrossing) instead of stopping the scroll.
       const BOUNDARY_EPS = 4;
       const RETURN_ZONE = 180;
 
@@ -492,7 +624,26 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
         'wheel',
         (event) => {
           if (event.ctrlKey) return;
+
+          if (crossing) {
+            if (event.deltaY > 0) {
+              if (event.cancelable) event.preventDefault();
+              event.stopImmediatePropagation();
+              feedStream(event.deltaY * WHEEL_MULT);
+              return;
+            }
+            if (event.deltaY === 0) return;
+            // Reversing upward hands control back to the normal rules.
+            cancelCrossing();
+          }
+
           if (lenis.isLocked) {
+            // Reversing downward during the cover-return glide releases it.
+            if (returning && event.deltaY > 0) {
+              returning = false;
+              lenis.reset();
+              return;
+            }
             if (event.cancelable) event.preventDefault();
             event.stopImmediatePropagation();
             return;
@@ -501,25 +652,29 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
           const top = reader.scrollTop;
           const body = bodyTop();
 
-          if (top < body - BOUNDARY_EPS) {
-            if (event.deltaY > 0) {
+          if (event.deltaY > 0) {
+            if (top < body - BOUNDARY_EPS) {
               if (event.cancelable) event.preventDefault();
               event.stopImmediatePropagation();
               enterBody();
+            }
+            return;
+          }
+
+          if (event.deltaY < 0) {
+            if (top < body - BOUNDARY_EPS) {
+              if (top > 2) {
+                if (event.cancelable) event.preventDefault();
+                event.stopImmediatePropagation();
+                backToHero();
+              }
               return;
             }
-            if (event.deltaY < 0 && top > 2) {
+            if (top <= body + RETURN_ZONE) {
               if (event.cancelable) event.preventDefault();
               event.stopImmediatePropagation();
               backToHero();
-              return;
             }
-          }
-
-          if (event.deltaY < 0 && top >= body - BOUNDARY_EPS && top <= body + RETURN_ZONE) {
-            if (event.cancelable) event.preventDefault();
-            event.stopImmediatePropagation();
-            backToHero();
           }
         },
         { passive: false, capture: true, signal },
@@ -527,6 +682,7 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
 
       let touchStartY: number | null = null;
       let touchStartX = 0;
+      let touchLastY = 0;
       let touchAtHero = false;
       let touchCanReturn = false;
       let touchLocked = false;
@@ -534,15 +690,18 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
       reader.addEventListener(
         'touchstart',
         (event) => {
-          if (lenis.isLocked || event.touches.length !== 1) return;
+          touchLocked = false;
+          touchStartY = null;
+          if (event.touches.length !== 1) return;
+          if (lenis.isLocked && !crossing) return;
           const touch = event.touches[0]!;
           touchStartY = touch.clientY;
+          touchLastY = touch.clientY;
           touchStartX = touch.clientX;
           const top = reader.scrollTop;
           const body = bodyTop();
           touchAtHero = top < body - BOUNDARY_EPS;
           touchCanReturn = !touchAtHero && top <= body + RETURN_ZONE;
-          touchLocked = false;
         },
         { passive: true, signal },
       );
@@ -550,7 +709,26 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
       reader.addEventListener(
         'touchmove',
         (event) => {
-          if (lenis.isLocked || touchLocked) {
+          // A drag that keeps going during the crossing feeds its movement into
+          // the stream layer, so the glide picks up the finger's own speed.
+          if (crossing) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            if (touchStartY === null || event.touches.length !== 1) return;
+            const touch = event.touches[0]!;
+            const dy = touchStartY - touch.clientY;
+            const step = touchLastY - touch.clientY;
+            touchLastY = touch.clientY;
+            if (step > 0) feedStream(step);
+            else if (dy <= -12) {
+              // Pulling back up cancels the crossing and returns to the cover.
+              cancelCrossing();
+              touchLocked = true;
+              backToHero();
+            }
+            return;
+          }
+          if (touchLocked || lenis.isLocked) {
             if (event.cancelable) event.preventDefault();
             event.stopImmediatePropagation();
             return;
