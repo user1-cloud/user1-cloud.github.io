@@ -1,9 +1,22 @@
-/* Fonts are self-hosted through fontsource (offline-friendly, no bitmap, no CDN).
-   Entry points verified against node_modules/@fontsource*. */
+/* Fonts are self-hosted (offline-friendly, no bitmap, no CDN).
+
+   - Archivo Black / Archivo Variable come from fontsource and are small latin sets.
+   - Noto Sans SC Variable is CJK: instead of fontsource's ~100 unicode-range
+     slices (hundreds of KB per page on a cold cache), the build cuts a single
+     subset containing only the characters this site actually uses (see
+     scripts/subset-fonts.mjs -> src/assets/fonts/noto-sans-sc-subset.woff2).
+     Vite hashes it into /_astro/ so it is downloaded once and cached forever. */
 
 /* Archivo Black 400 — display only */
 @import '@fontsource/archivo-black/400.css';
 /* Archivo Variable (wght 100–900) — UI latin */
 @import '@fontsource-variable/archivo/index.css';
-/* Noto Sans SC Variable — CJK, split by unicode-range so only used slices download */
-@import '@fontsource-variable/noto-sans-sc/index.css';
+
+/* Noto Sans SC Variable (wght 100–900) — build-time site subset */
+@font-face {
+  font-family: 'Noto Sans SC Variable';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../assets/fonts/noto-sans-sc-subset.woff2') format('woff2');
+}

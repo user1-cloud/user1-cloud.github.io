@@ -17,6 +17,7 @@ import { zh } from '@/i18n/zh';
 import { en } from '@/i18n/en';
 import type { MessageKey } from '@/i18n';
 import { pageClassOf, serializeStageConfig, type StagePageConfig } from '@/lib/stageConfig';
+import notoSubsetUrl from '@/assets/fonts/noto-sans-sc-subset.woff2?url';
 
 /** Right-hand section rail — shown on every page except home. */
 interface NavItem {
@@ -94,6 +95,8 @@ const pageClass = pageClassOf(stage);
     <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" sizes="180x180" />
     <link rel="alternate" type="application/rss+xml" title="Static Void Observatory" href="/rss.xml" />
+    <!-- One shared CJK subset covers every page; preload it so text paints in Noto Sans SC on first visit. -->
+    <link rel="preload" href={notoSubsetUrl} as="font" type="font/woff2" crossorigin />
     <title>{title}</title>
 
     <!-- The background stage is persisted across navigations: kill the root

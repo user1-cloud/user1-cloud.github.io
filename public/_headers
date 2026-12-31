@@ -1,0 +1,16 @@
+# Cloudflare Pages response headers (also read by `wrangler pages dev`).
+
+# HTML and other un-fingerprinted files: allow a short fresh window so
+# ClientRouter navigations and Astro's prefetch hit the browser cache instead of
+# paying a cross-border round trip on every click. Kept short (60 s) so a fresh
+# deploy is visible almost immediately and cached HTML never outlives the
+# hashed assets it references for long.
+/*
+  ! Cache-Control
+  Cache-Control: public, max-age=60, must-revalidate
+
+# Fingerprinted build assets (JS / CSS / woff2 under /_astro/): content-addressed,
+# so cache them for a year without ever revalidating.
+/_astro/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31556952, immutable

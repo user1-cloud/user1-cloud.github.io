@@ -716,13 +716,21 @@ export function initPageSwitch(): void {
     if (wantsSwitch && oldTitle) {
       pending = { seq, mode: 'switch' };
       ev.loader = async () => {
+        // Start the HTML request immediately and play the title cover over it:
+        // the 180ms cover used to run first, pushing the fetch back by that much
+        // (very visible on a slow link).
+        const navPromise = original();
+        // Mark early rejections as handled so they never surface as unhandled
+        // while the cover animation is still running; awaiting it below still
+        // rethrows to the router.
+        navPromise.catch(() => {});
         try {
           if (oldTitle.isConnected) await playCover(oldTitle);
         } catch {
           if (seq === navSeq) removeSlab();
         }
         try {
-          return await original();
+          return await navPromise;
         } catch (error) {
           if (seq === navSeq) {
             removeSlab();
