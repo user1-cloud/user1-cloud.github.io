@@ -339,14 +339,11 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
       });
 
       const syncLenisToDom = () => {
-        // Any external scroll takes over from a running magnetic crossing.
+        // Any external scroll takes over from a running crossing, cushion, or return glide.
         cancelCrossing();
-        returning = false;
-        // Scrollbar drags or external jumps can leave Lenis on a stale offset.
-        const current = reader.scrollTop;
-        if (Math.abs(current - lenis.animatedScroll) > 1) {
-          lenis.scrollTo(current, { immediate: true, force: true });
-        }
+        cancelCushion();
+        lenis.reset();
+        mode = reader.scrollTop >= bodyTop() - 0.5 ? 'body' : 'hero';
       };
 
       // ── Magnetic crossing (cover → body) ────────────────────────────────
@@ -368,6 +365,27 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
         t < 0.5 ? 12 * t * t : 12 * (1 - t) * (1 - t); // easeInOutCubic derivative
       const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+      // Boundary states between the title cover and the article body:
+      // - hero: the cover owns the viewport; downward input starts the crossing.
+      // - body: the article scrolls freely through Lenis; upward input that would
+      //   run past the article's top edge loads the elastic cushion instead.
+      // - cushion: the elastic band at the article top is stretched or relaxing.
+      // - returning: the deliberate release gliding back to the cover. Unlocked:
+      //   scrolling down mid-flight takes over and glides straight back in.
+      type Mode = 'hero' | 'body' | 'cushion' | 'returning';
+      let mode: Mode = 'hero';
+      let lastInputAt = -Infinity; // timestamp of the last wheel / key / touch input
+
+      const wheelPixels = (event: WheelEvent) => {
+        const scale =
+          event.deltaMode === 1 ? 100 / 6 : event.deltaMode === 2 ? window.innerHeight : 1;
+        return event.deltaY * scale * WHEEL_MULT;
+      };
+      const atRestAtTop = () => {
+        const body = bodyTop();
+        return Math.abs(reader.scrollTop - body) < 2.5 && Math.abs(lenis.targetScroll - body) < 2.5;
+      };
+
       type Crossing = {
         from: number;
         to: number;
@@ -382,8 +400,6 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
         last: number;
       };
       let crossing: Crossing | null = null;
-      // True while the upswing magnet (body → cover top) owns the scroller.
-      let returning = false;
 
       const cancelCrossing = () => {
         if (!crossing) return;
@@ -391,6 +407,11 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
         crossing = null;
         lenis.unlock();
         lenis.reset();
+      };
+      const cancelCushion = () => {
+        if (!cushion) return;
+        window.cancelAnimationFrame(cushion.raf);
+        cushion = null;
       };
 
       const feedStream = (px: number) => {
@@ -429,6 +450,7 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
           lenis.unlock();
           reader.scrollTop = y;
           lenis.reset();
+          mode = 'body';
           const lead = velocity / STREAM_K;
           if (lead > 2) {
             lenis.scrollTo(Math.min(lenis.limit, y + lead), { lerp: 0.085, force: true });
@@ -471,21 +493,209 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
         crossing.raf = window.requestAnimationFrame(stepCrossing);
       };
       const enterBody = () => startCrossing();
+
+      // ── Elastic catch at the article top (兜住) ─────────────────────────
+      // Scrolling up to the top of the article no longer drags the reader back
+      // to the cover. The top edge is an elastic net: surplus upward input
+      // stretches it with rising resistance (a spring carries the incoming
+      // velocity, so momentum running into the edge gets a real bounce), and on
+      // release the band springs back to the article top. Only a deliberate
+      // pull that *starts from rest at the top* and loads the band past the
+      // commit threshold lets go: the band then hands over to an unlocked glide
+      // back to the cover, which scrolling down can take over at any moment.
+      // Continuous scrolling that merely runs into the edge is always caught
+      // and bounced back — it never commits on its own.
+      const CUSHION_SOFT_RATIO = 0.85; // saturation softness, relative to max stretch
+      const CUSHION_COMMIT_LOAD = 3.5; // commit load in multiples of softness (≈ 97 % stretched)
+      const CUSHION_OMEGA = 18; // spring stiffness, rad/s
+      const CUSHION_ZETA = 0.72; // damping ratio — slightly under-damped, a soft rebound
+      const CUSHION_IDLE_MS = 140; // wheel/keyboard stream counts as released after this gap
+      const REST_GAP_MS = 220; // input quiet period that starts a fresh, deliberate gesture
+
+      type Cushion = {
+        stretch: number; // px above bodyTop (negative: still approaching from inside the article)
+        vel: number; // px/s, positive = moving toward the cover
+        pull: number; // signed raw pull accumulated beyond the boundary
+        armed: boolean; // gesture began from rest at the article top → may commit to cover
+        held: boolean; // a finger is currently driving the band
+        releasing: boolean; // released: target 0 → spring back to the article top
+        lastInputAt: number;
+        last: number;
+        raf: number;
+      };
+      let cushion: Cushion | null = null;
+
+      const cushionMax = () => Math.max(96, Math.min(176, window.innerHeight * 0.16));
+      const cushionCommitLoad = () => cushionMax() * CUSHION_SOFT_RATIO * CUSHION_COMMIT_LOAD;
+      const cushionTarget = (pull: number, max: number) => {
+        if (pull <= 0) return pull; // 1:1 back into the article (finger pulled back past rest)
+        const soft = max * CUSHION_SOFT_RATIO;
+        return max * (1 - Math.exp(-pull / soft));
+      };
+
+      const finishCushion = () => {
+        cancelCushion();
+        reader.scrollTop = Math.max(0, Math.min(lenis.limit, bodyTop()));
+        lenis.reset();
+        mode = 'body';
+      };
+
+      const handCushionToArticle = () => {
+        const c = cushion;
+        if (!c) return;
+        cancelCushion();
+        const current = reader.scrollTop;
+        lenis.reset();
+        mode = 'body';
+        const momentum = Math.max(0, -c.vel); // px/s heading back down the article
+        if (momentum > 40) {
+          lenis.scrollTo(Math.min(lenis.limit, current + momentum / STREAM_K), {
+            lerp: 0.085,
+            force: true,
+          });
+        }
+      };
+
+      const releaseCushionDown = (amount: number) => {
+        if (!cushion) return;
+        cancelCushion();
+        lenis.reset();
+        mode = 'body';
+        lenis.scrollTo(Math.min(lenis.limit, lenis.targetScroll + amount), {
+          programmatic: false,
+          lerp: 0.085,
+          force: true,
+        });
+      };
+
+      const cushionCommit = () => {
+        const c = cushion;
+        if (!c) return;
+        cancelCushion();
+        reader.scrollTop = Math.max(0, Math.min(lenis.limit, bodyTop() - c.stretch));
+        backToHero();
+      };
+
+      const decideCushionRelease = (): boolean => {
+        const c = cushion;
+        if (!c) return false;
+        if (c.pull < 0) {
+          handCushionToArticle();
+          return true;
+        }
+        if (c.armed && c.pull >= cushionCommitLoad()) {
+          cushionCommit();
+          return true;
+        }
+        c.releasing = true;
+        return false;
+      };
+
+      const stepCushion = (now: number) => {
+        const c = cushion;
+        if (!c) return;
+        const dt = Math.min(0.05, Math.max(0.001, (now - c.last) / 1000));
+        c.last = now;
+
+        if (!c.releasing && !c.held && now - c.lastInputAt >= CUSHION_IDLE_MS) {
+          if (decideCushionRelease()) return;
+        }
+
+        const max = cushionMax();
+        const body = bodyTop();
+        const target = c.releasing ? 0 : cushionTarget(c.pull, max);
+
+        if (REDUCED_MOTION.matches) {
+          c.stretch = 0;
+          c.vel = 0;
+        } else {
+          const k = CUSHION_OMEGA * CUSHION_OMEGA;
+          const damp = 2 * CUSHION_ZETA * CUSHION_OMEGA;
+          const floor = body - lenis.limit;
+          let { stretch, vel } = c;
+          let remaining = dt;
+          while (remaining > 0) {
+            const h = Math.min(remaining, 1 / 240);
+            remaining -= h;
+            const acc = (target - stretch) * k - vel * damp;
+            vel += acc * h;
+            stretch += vel * h;
+            if (stretch > max) {
+              stretch = max;
+              if (vel > 0) vel = -vel * 0.22; // the net gives a touch of bounce, never breaks
+            }
+            if (stretch < floor) {
+              stretch = floor;
+              if (vel < 0) vel = 0;
+            }
+          }
+          c.stretch = stretch;
+          c.vel = vel;
+        }
+
+        if (c.releasing && Math.abs(c.stretch) < 0.6 && Math.abs(c.vel) < 16) {
+          finishCushion();
+          return;
+        }
+
+        const y = Math.max(0, Math.min(lenis.limit, body - c.stretch));
+        if (Math.abs(reader.scrollTop - y) > 0.01) reader.scrollTop = y;
+        c.raf = window.requestAnimationFrame(stepCushion);
+      };
+
+      const enterCushion = (armed: boolean, held: boolean) => {
+        if (cushion || crossing) return;
+        const now = performance.now();
+        const y = reader.scrollTop;
+        const body = bodyTop();
+        const incoming = Math.max(0, -lenis.velocity) * 60; // px/s toward the cover
+        lenis.reset();
+        mode = 'cushion';
+        cushion = {
+          stretch: body - y,
+          vel: REDUCED_MOTION.matches ? 0 : incoming,
+          pull: 0,
+          armed,
+          held,
+          releasing: false,
+          lastInputAt: now,
+          last: now,
+          raf: 0,
+        };
+        cushion.raf = window.requestAnimationFrame(stepCushion);
+      };
+
+      const feedCushion = (amount: number) => {
+        if (!cushion || amount === 0) return;
+        cushion.pull += amount;
+        cushion.lastInputAt = performance.now();
+        cushion.releasing = false;
+      };
+
       const backToHero = () => {
-        syncLenisToDom();
-        returning = true;
+        cancelCrossing();
+        cancelCushion();
+        const from = reader.scrollTop;
+        lenis.reset();
+        if (from <= 0.5) {
+          mode = 'hero';
+          return;
+        }
+        mode = 'returning';
+        const body = Math.max(1, bodyTop());
+        const duration = Math.max(0.45, 1.05 * Math.min(1, from / body));
         lenis.scrollTo(0, {
-          duration: 1.05,
+          duration,
           easing: easeMagnet,
-          lock: true,
           force: true,
           onComplete: () => {
-            returning = false;
+            if (mode === 'returning') mode = 'hero';
           },
         });
       };
       const scrollToElement = (element: HTMLElement) => {
         syncLenisToDom();
+        mode = 'body';
         lenis.scrollTo(element, {
           duration: 0.95,
           easing: easeMagnet,
@@ -496,6 +706,7 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
       const jumpToElement = (element: HTMLElement) => {
         syncLenisToDom();
         lenis.scrollTo(element, { immediate: true, force: true });
+        mode = reader.scrollTop >= bodyTop() - 0.5 ? 'body' : 'hero';
         updateScrollState();
       };
       const applyLocationHash = (smooth: boolean) => {
@@ -535,7 +746,7 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
         localeObserver.disconnect();
         clearReadingMode();
         cancelCrossing();
-        returning = false;
+        cancelCushion();
         lenis.destroy();
         if (hudFrame) window.cancelAnimationFrame(hudFrame);
       });
@@ -612,38 +823,54 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
         { signal },
       );
 
-      // One magnetic crossing between the title cover and the article card.
-      // Anywhere in the cover region, a downward wheel/touch starts the glide
-      // into the body; just inside the body, an upward gesture glides back to
-      // the cover. Downward input that keeps arriving during the glide feeds
-      // its stream layer (see stepCrossing) instead of stopping the scroll.
-      const BOUNDARY_EPS = 4;
-      const RETURN_ZONE = 180;
-
+      // Boundary input routing. Downward input in the cover starts the magnet
+      // crossing; downward input during the crossing feeds its stream layer
+      // (see stepCrossing). In the article, upward input runs through plain
+      // Lenis until it would pass the article's top edge — the surplus then
+      // loads the elastic cushion instead of dragging the reader to the cover.
       reader.addEventListener(
         'wheel',
         (event) => {
           if (event.ctrlKey) return;
+          const delta = wheelPixels(event);
 
           if (crossing) {
-            if (event.deltaY > 0) {
+            if (delta > 0) {
               if (event.cancelable) event.preventDefault();
               event.stopImmediatePropagation();
-              feedStream(event.deltaY * WHEEL_MULT);
+              feedStream(delta);
+              lastInputAt = performance.now();
               return;
             }
-            if (event.deltaY === 0) return;
+            if (delta === 0) return;
             // Reversing upward hands control back to the normal rules.
             cancelCrossing();
+            mode = 'hero';
+          }
+
+          if (mode === 'cushion') {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            if (delta < 0) feedCushion(-delta);
+            else if (delta > 0) releaseCushionDown(delta);
+            lastInputAt = performance.now();
+            return;
+          }
+
+          if (mode === 'returning') {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            lastInputAt = performance.now();
+            if (delta > 0) {
+              // Scrolling down mid-flight takes over: glide straight back into the article.
+              lenis.reset();
+              mode = 'hero';
+              enterBody();
+            }
+            return;
           }
 
           if (lenis.isLocked) {
-            // Reversing downward during the cover-return glide releases it.
-            if (returning && event.deltaY > 0) {
-              returning = false;
-              lenis.reset();
-              return;
-            }
             if (event.cancelable) event.preventDefault();
             event.stopImmediatePropagation();
             return;
@@ -651,26 +878,39 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
 
           const top = reader.scrollTop;
           const body = bodyTop();
+          if (mode === 'hero' && top >= body - 0.5) mode = 'body';
 
-          if (event.deltaY > 0) {
-            if (top < body - BOUNDARY_EPS) {
+          if (mode === 'body') {
+            if (delta >= 0) {
+              lastInputAt = performance.now();
+              return; // downward scrolling inside the article is plain Lenis
+            }
+            const amount = -delta;
+            const remaining = lenis.targetScroll - body;
+            if (remaining - amount < -0.5) {
+              // This notch would carry the reader above the article's top edge:
+              // the surplus loads the elastic cushion.
               if (event.cancelable) event.preventDefault();
               event.stopImmediatePropagation();
-              enterBody();
+              const armed = performance.now() - lastInputAt > REST_GAP_MS && atRestAtTop();
+              enterCushion(armed, false);
+              feedCushion(amount - Math.max(0, remaining));
             }
+            lastInputAt = performance.now();
             return;
           }
 
-          if (event.deltaY < 0) {
-            if (top < body - BOUNDARY_EPS) {
-              if (top > 2) {
-                if (event.cancelable) event.preventDefault();
-                event.stopImmediatePropagation();
-                backToHero();
-              }
-              return;
-            }
-            if (top <= body + RETURN_ZONE) {
+          // hero
+          if (delta > 0) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            lastInputAt = performance.now();
+            enterBody();
+            return;
+          }
+          if (delta < 0) {
+            lastInputAt = performance.now();
+            if (top > 2) {
               if (event.cancelable) event.preventDefault();
               event.stopImmediatePropagation();
               backToHero();
@@ -683,25 +923,29 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
       let touchStartY: number | null = null;
       let touchStartX = 0;
       let touchLastY = 0;
-      let touchAtHero = false;
-      let touchCanReturn = false;
       let touchLocked = false;
+      let touchActive = false;
+      let touchStartedAtTop = false;
 
       reader.addEventListener(
         'touchstart',
         (event) => {
           touchLocked = false;
           touchStartY = null;
+          touchActive = event.touches.length > 0;
+          const now = performance.now();
+          touchStartedAtTop = now - lastInputAt > REST_GAP_MS && atRestAtTop();
+          lastInputAt = now;
+          if (cushion && touchActive) {
+            cushion.held = true;
+            cushion.lastInputAt = now;
+          }
           if (event.touches.length !== 1) return;
           if (lenis.isLocked && !crossing) return;
           const touch = event.touches[0]!;
           touchStartY = touch.clientY;
           touchLastY = touch.clientY;
           touchStartX = touch.clientX;
-          const top = reader.scrollTop;
-          const body = bodyTop();
-          touchAtHero = top < body - BOUNDARY_EPS;
-          touchCanReturn = !touchAtHero && top <= body + RETURN_ZONE;
         },
         { passive: true, signal },
       );
@@ -728,46 +972,109 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
             }
             return;
           }
+
+          // Elastic band: the finger drives the pull directly (down = load the
+          // band toward the cover, up = let it back / scroll into the article).
+          if (mode === 'cushion' && cushion) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            if (touchStartY === null || event.touches.length !== 1) return;
+            const touch = event.touches[0]!;
+            const step = touch.clientY - touchLastY;
+            touchLastY = touch.clientY;
+            if (step !== 0) {
+              cushion.held = true;
+              feedCushion(step);
+            }
+            return;
+          }
+
+          // Returning to the cover: pulling the finger up takes over and hands
+          // the scroll straight back to the article.
+          if (mode === 'returning') {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            if (touchStartY === null || event.touches.length !== 1) return;
+            const touch = event.touches[0]!;
+            if (touchStartY - touch.clientY > 12) {
+              lenis.reset();
+              mode = 'hero';
+              touchLocked = true;
+              enterBody();
+            }
+            return;
+          }
+
           if (touchLocked || lenis.isLocked) {
             if (event.cancelable) event.preventDefault();
             event.stopImmediatePropagation();
             return;
           }
           if (touchStartY === null || event.touches.length !== 1) return;
+          const body = bodyTop();
+          if (mode === 'hero' && reader.scrollTop >= body - 0.5) mode = 'body';
+
           const touch = event.touches[0]!;
           const dy = touchStartY - touch.clientY;
           const dx = Math.abs(touch.clientX - touchStartX);
           if (Math.abs(dy) < Math.abs(dx)) return;
 
-          // Prevent the native pan (and Lenis's own touch handler) from the very
-          // first move so the magnetic glide stays in control of the boundary.
-          if (touchAtHero && dy > 0) {
-            if (event.cancelable) event.preventDefault();
-            event.stopImmediatePropagation();
-            if (dy >= 10 && !touchLocked) {
-              touchLocked = true;
-              enterBody();
+          // Cover region: the magnet stays in charge on touch. Prevent the
+          // native pan (and Lenis's own touch handler) from the very first move
+          // so the glide keeps control of the boundary.
+          if (mode === 'hero') {
+            if (dy > 0) {
+              if (event.cancelable) event.preventDefault();
+              event.stopImmediatePropagation();
+              if (dy >= 10 && !touchLocked) {
+                touchLocked = true;
+                enterBody();
+              }
+              return;
+            }
+            if (dy < 0 && reader.scrollTop > 2) {
+              if (event.cancelable) event.preventDefault();
+              event.stopImmediatePropagation();
+              if (dy <= -10 && !touchLocked) {
+                touchLocked = true;
+                backToHero();
+              }
             }
             return;
           }
-          if ((touchAtHero && dy < 0 && reader.scrollTop > 2) || (touchCanReturn && dy < 0)) {
+
+          // Article: native touch scrolling runs freely; the elastic cushion
+          // takes over the moment the article is at its top and the finger
+          // keeps pulling toward the cover.
+          const top = reader.scrollTop;
+          if (dy < 0 && top <= body + 0.5) {
             if (event.cancelable) event.preventDefault();
             event.stopImmediatePropagation();
-            if (dy <= -10 && !touchLocked) {
-              touchLocked = true;
-              backToHero();
-            }
+            const step = touchLastY - touch.clientY;
+            touchLastY = touch.clientY;
+            enterCushion(touchStartedAtTop, true);
+            feedCushion(step > 0 ? step : 0);
+            lastInputAt = performance.now();
+            return;
           }
+          touchLastY = touch.clientY;
+          lastInputAt = performance.now();
         },
         { passive: false, capture: true, signal },
       );
 
-      const clearTouch = () => {
+      const endTouch = () => {
         touchStartY = null;
         touchLocked = false;
+        touchActive = false;
+        if (cushion && cushion.held) {
+          cushion.held = false;
+          cushion.lastInputAt = performance.now();
+          decideCushionRelease();
+        }
       };
-      reader.addEventListener('touchend', clearTouch, { passive: true, signal });
-      reader.addEventListener('touchcancel', clearTouch, { passive: true, signal });
+      reader.addEventListener('touchend', endTouch, { passive: true, signal });
+      reader.addEventListener('touchcancel', endTouch, { passive: true, signal });
 
       window.addEventListener(
         'keydown',
@@ -787,53 +1094,94 @@ const pageTitleEn = `${article.titleEn} · ${en['meta.siteName']}`;
           if (!isDown && !isUp && !isHome && !isEnd) return;
 
           event.preventDefault();
-          if (lenis.isLocked) return;
+          const now = performance.now();
+          const freshGesture = now - lastInputAt > REST_GAP_MS;
+          lastInputAt = now;
+          const step =
+            key === 'ArrowUp' || key === 'ArrowDown'
+              ? Math.min(160, reader.clientHeight * 0.16)
+              : reader.clientHeight * 0.82;
+
+          if (isHome) {
+            backToHero();
+            return;
+          }
+          if (isEnd) {
+            cancelCrossing();
+            cancelCushion();
+            lenis.reset();
+            mode = 'body';
+            lenis.scrollTo(lenis.limit, { duration: 0.95, easing: easeMagnet, force: true });
+            return;
+          }
+
+          if (mode === 'returning') {
+            if (isUp) return; // keep gliding to the cover
+            lenis.reset();
+            mode = 'hero';
+          }
+
+          if (mode === 'cushion' && cushion) {
+            if (isUp) feedCushion(step);
+            else if (isDown) releaseCushionDown(step);
+            return;
+          }
+
+          if (crossing || lenis.isLocked) return;
 
           const current = reader.scrollTop;
           const body = bodyTop();
-          const pageStep = reader.clientHeight * 0.82;
-          const lineStep = Math.min(160, reader.clientHeight * 0.16);
+          if (mode === 'hero' && current >= body - 0.5) mode = 'body';
 
           if (isDown) {
-            if (current < body - BOUNDARY_EPS) {
+            if (mode === 'hero') {
               enterBody();
               return;
             }
-            const step = key === 'ArrowDown' ? lineStep : pageStep;
             lenis.scrollTo(Math.min(lenis.limit, lenis.targetScroll + step), {
               duration: 0.55,
               easing: easeSoft,
               force: true,
             });
-          } else if (isUp) {
-            if (current < body - BOUNDARY_EPS) {
-              if (current > 2) backToHero();
-              return;
-            }
-            const step = key === 'ArrowUp' ? lineStep : pageStep;
-            const next = lenis.targetScroll - step;
-            if (next <= body + RETURN_ZONE) {
-              backToHero();
-              return;
-            }
-            lenis.scrollTo(Math.max(0, next), {
-              duration: 0.55,
-              easing: easeSoft,
-              force: true,
-            });
-          } else if (isHome) {
-            lenis.scrollTo(0, { duration: 0.95, easing: easeMagnet, force: true });
-          } else {
-            lenis.scrollTo(lenis.limit, { duration: 0.95, easing: easeMagnet, force: true });
+            return;
           }
+
+          // isUp
+          if (mode === 'hero') {
+            if (current > 2) backToHero();
+            return;
+          }
+          const remaining = lenis.targetScroll - body;
+          if (remaining - step < -0.5) {
+            enterCushion(freshGesture && atRestAtTop(), false);
+            feedCushion(step - Math.max(0, remaining));
+            return;
+          }
+          lenis.scrollTo(Math.max(0, lenis.targetScroll - step), {
+            duration: 0.55,
+            easing: easeSoft,
+            force: true,
+          });
         },
         { signal },
       );
 
+      let lastScrollSeen = 0;
       const updateScrollState = () => {
         hudFrame = 0;
         const top = reader.scrollTop;
-        document.documentElement.classList.toggle('reader-body', top > bodyTop() * 0.55);
+        const body = bodyTop();
+        const movingUp = top < lastScrollSeen - 0.05;
+        lastScrollSeen = top;
+
+        // Native momentum (or a scrollbar drag) carried the article past its
+        // top edge without coming through the wheel/touch handlers: catch it
+        // with the band, carrying its velocity in.
+        if (mode === 'body' && !cushion && !crossing && movingUp && top < body - 0.5) {
+          enterCushion(false, touchActive);
+        }
+
+        document.documentElement.classList.toggle('reader-body', top > body * 0.55);
 
         if (tickButtons.length > 0) {
           const line = top + reader.clientHeight * 0.3;

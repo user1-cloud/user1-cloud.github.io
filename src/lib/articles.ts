@@ -62,9 +62,12 @@ export function extractSections(body: string | undefined): SignalSection[] {
   let buffer: string[] = [];
 
   const flush = () => {
+    // The lead-in before the first `##` is not a section — the reader page
+    // builds its outline from `##` headings only, so an anonymous "正文"
+    // entry here would shift every anchor by one.
+    if (!heading) return;
     const text = cleanBlock(cleanInline(buffer.join(' ')));
-    if (!heading && !text) return;
-    sections.push({ heading: heading || '正文', text });
+    sections.push({ heading, text });
   };
 
   for (const raw of lines) {
