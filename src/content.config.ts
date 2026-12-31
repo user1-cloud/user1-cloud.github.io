@@ -32,4 +32,16 @@ const articles = defineCollection({
   }),
 });
 
-export const collections = { articles };
+/**
+ * 关于页正文集合。
+ *
+ * `src/content/about/zh.md` 与 `en.md` 分别存放关于页「观测参数」以上的正文，
+ * 用普通 Markdown 书写（可写多个 `##` 标题，页面会自动编号并生成右侧导航）。
+ * 两种语言按标题顺序一一对应，`##` 标题数量需保持一致。
+ */
+const about = defineCollection({
+  loader: glob({ base: './src/content/about', pattern: '*.md' }),
+  schema: z.object({}),
+});
+
+export const collections = { articles, about };

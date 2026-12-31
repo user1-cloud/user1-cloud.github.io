@@ -44,6 +44,7 @@
     display: grid;
     gap: var(--gap-thumb);
     min-width: 0;
+    transition: transform 260ms var(--ease-out-quart);
   }
 
   .card--wide .card__group {
@@ -103,8 +104,15 @@
   /* M11 · elevation-bloom + M8 · wipe on the inner tiles */
   @media (hover: hover) and (pointer: fine) {
     .card:hover {
-      transform: translateY(-2px);
       cursor: pointer;
+    }
+
+    /* Lift the card's contents instead of the link itself: the link is what
+       the locator box outlines, so its rect stays put while the visuals lift,
+       and the hover hit area can't slide out from under the pointer. */
+    .card:hover .card__group,
+    .card:hover .card__info {
+      transform: translateY(-2px);
     }
 
     .card:hover .card__info,
@@ -151,7 +159,8 @@
       transition-duration: 120ms;
     }
 
-    .card:hover {
+    .card:hover .card__group,
+    .card:hover .card__info {
       transform: none;
     }
 

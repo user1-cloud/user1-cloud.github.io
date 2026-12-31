@@ -582,6 +582,7 @@
     font-weight: 500;
     letter-spacing: 0.04em;
     white-space: nowrap;
+    transition: transform var(--dur-base) var(--ease-out-quart);
   }
 
   .entry__heading {
@@ -590,6 +591,7 @@
     align-items: baseline;
     gap: 10px;
     min-width: 0;
+    transition: transform var(--dur-base) var(--ease-out-quart);
   }
 
   .entry__title {
@@ -633,6 +635,7 @@
     font-weight: 500;
     letter-spacing: 0.04em;
     white-space: nowrap;
+    transition: transform var(--dur-base) var(--ease-out-quart);
   }
 
   .entry__tags {
@@ -643,6 +646,7 @@
     gap: 6px;
     min-width: 0;
     overflow: hidden;
+    transition: transform var(--dur-base) var(--ease-out-quart);
   }
 
   .entry__tag {
@@ -680,8 +684,12 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .entry__card:has(.entry__link:hover),
-    .entry__card:has(.entry__link:focus-visible) {
+    /* Hover nudge slides only the card's contents: the card surface and its
+       stretched link (the locator box's target) stay put, so the outline
+       never has to chase a moving rect and the hover hit area can't slide
+       out from under the pointer. */
+    .entry__card:has(.entry__link:hover) > :not(.entry__link),
+    .entry__card:has(.entry__link:focus-visible) > :not(.entry__link) {
       /* tint: pointer-tracked glow from data-glass-glow in styles/glass.css */
       transform: translateX(4px);
     }
@@ -694,7 +702,7 @@
     .entry__card:has(.entry__link:hover) .entry__arrow,
     .entry__card:has(.entry__link:focus-visible) .entry__arrow {
       color: var(--color-klein-600);
-      transform: translateX(3px);
+      transform: translateX(7px);
     }
   }
 

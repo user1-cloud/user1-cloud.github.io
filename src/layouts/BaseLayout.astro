@@ -24,6 +24,10 @@ interface NavItem {
   href: string;
   label: string;
   labelEn?: string;
+  /** English anchor id used when the active locale is `en` (optional). */
+  idEn?: string;
+  /** English href used when the active locale is `en` (defaults to `#idEn`). */
+  hrefEn?: string;
   date?: string;
   active?: boolean;
   weight?: number;

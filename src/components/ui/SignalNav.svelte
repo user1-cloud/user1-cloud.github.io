@@ -12,6 +12,10 @@
     label: string;
     /** English label used when the active locale is `en`. */
     labelEn?: string;
+    /** English anchor id used when the active locale is `en` (optional). */
+    idEn?: string;
+    /** English href used when the active locale is `en` (defaults to `#idEn`). */
+    hrefEn?: string;
     date?: string;
     active?: boolean;
     /** Relative bar length, 0–1. */
@@ -81,6 +85,8 @@
         it.href,
         it.label,
         it.labelEn ?? '',
+        it.idEn ?? '',
+        it.hrefEn ?? '',
         it.date ?? '',
         it.active ? 1 : 0,
         it.weight ?? '',
@@ -110,6 +116,17 @@
   const itemText = (item: SignalNavItem): string =>
     ui.locale === 'en' && item.labelEn ? item.labelEn : item.label;
 
+  /** Items mapped to the active locale's anchors (bilingual pages with per-language heading ids). */
+  const localizedItems = $derived.by(() => {
+    if (ui.locale !== 'en') return navItems;
+    return navItems.map((item) => {
+      if (!item.idEn && !item.hrefEn) return item;
+      const id = item.idEn ?? item.id;
+      const href = item.hrefEn ?? (item.href.startsWith('#') ? `#${id}` : item.href);
+      return { ...item, id, href };
+    });
+  });
+
   const OUT_MS = 90;
   const IN_MS = 180;
 
@@ -138,8 +155,8 @@
     navSelectable
       ? selectedId
       : navSpy
-        ? (spyActive ?? navItems[0]?.id ?? null)
-        : (navItems.find((item) => item.active)?.id ?? null),
+        ? (spyActive ?? localizedItems[0]?.id ?? null)
+        : (localizedItems.find((item) => item.active)?.id ?? null),
   );
 
   const clampWeight = (value: number | undefined): number =>
@@ -326,7 +343,7 @@
 
   $effect(() => {
     if (!navSpy) return;
-    const currentItems = navItems;
+    const currentItems = localizedItems;
     const scrollerSelector = navScroller;
 
     const controller = new AbortController();
@@ -405,7 +422,7 @@
   >
     <span class="signal-nav__cap eyebrow" aria-hidden="true">{navCaption}</span>
     <ol class="signal-nav__list">
-      {#each navItems as item (item.id)}
+      {#each localizedItems as item (item.id)}
         <li>
           <a
             class="signal-nav__item"
@@ -453,7 +470,9 @@
     gap: 14px;
     width: max-content;
     max-width: 220px;
-    pointer-events: none;
+    /* The rail sits above page content; take pointer priority over the whole
+       rail box so clicks in gaps/caption never fall through to buttons below. */
+    pointer-events: auto;
     transform: translateY(-50%);
   }
 
@@ -471,7 +490,7 @@
       color-mix(in oklab, var(--color-paper) 52%, transparent) 48%,
       transparent 76%
     );
-    pointer-events: none;
+    pointer-events: auto;
   }
 
   .signal-nav__cap {
@@ -708,6 +727,7 @@
   .signal-nav.is-fading-out,
   .signal-toggle.is-fading-out {
     opacity: 0;
+    pointer-events: none;
     transition: opacity 90ms var(--ease-in-quart);
   }
 

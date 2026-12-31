@@ -13,10 +13,18 @@
  *      (everything not carried over by `transition:persist`) is cloned into a
  *      fixed snapshot layer that fades out at the same time the new page starts
  *      fading in (so old out and new in overlap instead of running in sequence).
- *    - Entering content: after the swap, the new page's component blocks are
+ *    - Entering content: after the swap, the new page's content blocks are
  *      collected automatically (blocks with their own dedicated entrance —
  *      `.page-head`, `.beacon-head`, `.hero`, `[data-enter-exclusive]` — are
- *      skipped) and each fades in from opacity 0 with a small random delay.
+ *      skipped; sections/lists are split down to individual cards, headings and
+ *      paragraphs) and each rises in (opacity 0→1 + 14px up, 520ms expo-out)
+ *      with a short top-to-bottom stagger.
+ *      The entrance is viewport-gated and one-way: blocks already in view
+ *      start right away, blocks below the fold stay hidden and play only the
+ *      first time they scroll into view; once played they never reset or
+ *      replay when they leave and re-enter the viewport. The same entrance
+ *      runs once on direct document load, released when the boot loader veil
+ *      starts to fade.
  *    - Persistent components (`transition:persist` kept across the swap) never
  *      participate; persistent components whose own content changes (SignalNav)
  *      animate themselves (quick fade out -> fade in).
@@ -37,9 +45,11 @@ const FLICKER_MS = 300;
 
 /** Old-page snapshot fade duration (keep in sync with `.leave-snapshot` CSS). */
 const LEAVE_FADE_MS = 190;
-/** Default entrance: per-block fade duration and max random delay. */
-const ENTER_FADE_MS = 320;
-const ENTER_MAX_DELAY_MS = 140;
+/** Default entrance: per-block rise+fade duration, travel and in-batch stagger. */
+const ENTER_FADE_MS = 520;
+const ENTER_RISE_PX = 14;
+const ENTER_STAGGER_MS = 70;
+const ENTER_STAGGER_CAP_MS = 280;
 
 /** Containers whose children already own a dedicated entrance choreography.
  *  The default layer never fades inside these subtrees. */
@@ -66,11 +76,13 @@ let pending: { seq: number; mode: 'switch' | 'fade' } | null = null;
 let snapshotEl: HTMLElement | null = null;
 let snapshotTimer = 0;
 let enterAnimations: Animation[] = [];
+let enterObserver: IntersectionObserver | null = null;
+let enterFallbackObserver: MutationObserver | null = null;
 let leaveAnimation: Animation | null = null;
 
-/** Mirrors --ease-out-quart / --ease-in-quart in tokens.css (WAAPI needs literals). */
-const EASE_OUT_QUART = 'cubic-bezier(0.25, 1, 0.5, 1)';
+/** Mirrors --ease-in-quart / --ease-out-expo in tokens.css (WAAPI needs literals). */
 const EASE_IN_QUART = 'cubic-bezier(0.7, 0, 0.84, 0)';
+const EASE_OUT_EXPO = 'cubic-bezier(0.16, 1, 0.3, 1)';
 
 function isReduced(): boolean {
   return prefersReducedMotion() || document.documentElement.classList.contains('anim-fallback');
@@ -210,6 +222,10 @@ function clearSnapshot(): void {
 }
 
 function clearEntrance(): void {
+  enterObserver?.disconnect();
+  enterObserver = null;
+  enterFallbackObserver?.disconnect();
+  enterFallbackObserver = null;
   for (const anim of enterAnimations) anim.cancel();
   enterAnimations = [];
 }
@@ -426,7 +442,7 @@ function markRetainedPersist(newDoc: Document): void {
  * fade-in. Skips retained persistent components, dedicated-entrance groups and
  * (in title-switch navigations) anything containing the swapped title.
  */
-function collectEntranceBlocks(mode: 'switch' | 'fade'): HTMLElement[] {
+function collectEntranceBlocks(mode: 'switch' | 'fade', skipPersist = false): HTMLElement[] {
   const blocks: HTMLElement[] = [];
   const excludeTitle = mode === 'switch';
   const titles = excludeTitle
@@ -452,6 +468,7 @@ function collectEntranceBlocks(mode: 'switch' | 'fade'): HTMLElement[] {
       if (!(child instanceof HTMLElement)) continue;
       if (SKIP_TAGS.has(child.tagName)) continue;
       if (child.hasAttribute('data-persist-kept')) continue;
+      if (skipPersist && child.hasAttribute('data-astro-transition-persist')) continue;
       if (child.matches('.leave-snapshot, .astro-route-announcer, .skip-link')) continue;
       if (isExclusive(child)) continue;
 
@@ -468,7 +485,9 @@ function collectEntranceBlocks(mode: 'switch' | 'fade'): HTMLElement[] {
         const items = Array.from(child.children).filter(
           (c): c is HTMLElement => c instanceof HTMLElement && c.tagName === 'LI',
         );
-        if (items.length > 0 && items.length <= 12) {
+        if (items.length > 0) {
+          // Lists reveal item by item so cards / rows enter with the viewport
+          // instead of the whole list fading as one block.
           for (const li of items) {
             if (!isExclusive(li) && !containsTitle(li)) push(li);
           }
@@ -479,6 +498,16 @@ function collectEntranceBlocks(mode: 'switch' | 'fade'): HTMLElement[] {
       }
 
       const hasExclusiveDescendant = !!child.querySelector(EXCLUSIVE_ENTER_SELECTOR);
+      // Page sections and article panels are split into their content blocks
+      // (titles, paragraphs, cards, compact glass panels) so each one reveals
+      // on its own when it enters the viewport.
+      const isSplittableContainer =
+        (child.tagName === 'SECTION' || child.tagName === 'ARTICLE' || child.classList.contains('log')) &&
+        !child.matches('[data-enter-exclusive]');
+      if (isSplittableContainer) {
+        visit(child);
+        continue;
+      }
       if (child.matches(BLOCK_SELECTOR) && !hasExclusiveDescendant && !childHasTitle) {
         push(child);
         continue;
@@ -502,6 +531,10 @@ function collectEntranceBlocks(mode: 'switch' | 'fade'): HTMLElement[] {
     if (SKIP_TAGS.has(root.tagName)) continue;
     if (root.matches('.leave-snapshot, .astro-route-announcer, .skip-link')) continue;
     if (root.hasAttribute('data-persist-kept')) continue;
+    // Initial document load: persistent shell components (Stage, rails, cursor,
+    // status, loader) are already-mounted chrome — they never take the default
+    // entrance; only the page's own content does.
+    if (skipPersist && root.hasAttribute('data-astro-transition-persist')) continue;
     if (root.tagName === 'ASTRO-ISLAND') {
       if (root.hasAttribute('data-astro-transition-persist')) {
         // Freshly mounted persistent component (e.g. SignalNav entering from
@@ -516,28 +549,96 @@ function collectEntranceBlocks(mode: 'switch' | 'fade'): HTMLElement[] {
   return blocks;
 }
 
-function runDefaultEntrance(mode: 'switch' | 'fade'): void {
+function runDefaultEntrance(
+  mode: 'switch' | 'fade',
+  opts: { deferStart?: (start: () => void) => void; skipPersist?: boolean } = {},
+): void {
   if (isReduced()) return;
   clearEntrance();
-  const blocks = collectEntranceBlocks(mode);
+  const blocks = collectEntranceBlocks(mode, opts.skipPersist === true);
   if (!blocks.length) return;
+
+  // One-way, irreversible viewport entrance: every block is parked at the
+  // start of its rise+fade (paused WAAPI animation + `backwards` fill) and
+  // released the first time it enters the viewport. Once played it stays at
+  // its final state; leaving and re-entering the viewport never hides or
+  // replays it. Blocks that enter in the same batch play top-to-bottom with a
+  // short stagger so the arrival reads clearly instead of a single uniform fade.
+  //
+  // Web Animations API instead of classes/inline styles: framework-rendered
+  // elements (Svelte class bindings etc.) re-writing their attributes must
+  // not cut the entrance short.
+  const pending = new Map<Element, Animation>();
   for (const el of blocks) {
-    const delay = Math.round(Math.random() * ENTER_MAX_DELAY_MS);
     try {
-      // Web Animations API instead of classes/inline styles: framework-rendered
-      // elements (Svelte class bindings etc.) re-writing their attributes must
-      // not cut the entrance short.
-      const anim = el.animate([{ opacity: 0 }, { opacity: 1 }], {
-        duration: ENTER_FADE_MS,
-        delay,
-        easing: EASE_OUT_QUART,
-        fill: 'backwards',
-      });
+      const anim = el.animate(
+        [
+          { opacity: 0, transform: `translate3d(0, ${ENTER_RISE_PX}px, 0)` },
+          { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+        ],
+        {
+          duration: ENTER_FADE_MS,
+          easing: EASE_OUT_EXPO,
+          fill: 'backwards',
+        },
+      );
+      anim.pause();
+      anim.currentTime = 0;
       enterAnimations.push(anim);
+      pending.set(el, anim);
     } catch {
       /* ignore */
     }
   }
+  if (!pending.size) return;
+
+  // Safety net: `anim-fallback` (reduced motion / islands never hydrated)
+  // turns off every entrance "hidden" state — release all parked blocks at
+  // once if it is added after they were parked.
+  const root = document.documentElement;
+  if (typeof MutationObserver !== 'undefined' && !root.classList.contains('anim-fallback')) {
+    enterFallbackObserver = new MutationObserver(() => {
+      if (!root.classList.contains('anim-fallback')) return;
+      clearEntrance();
+    });
+    enterFallbackObserver.observe(root, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  const startObserving = (): void => {
+    if (typeof IntersectionObserver === 'undefined') {
+      for (const anim of pending.values()) anim.play();
+      return;
+    }
+
+    enterObserver = new IntersectionObserver(
+      (entries) => {
+        const batch = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        for (let i = 0; i < batch.length; i += 1) {
+          const target = batch[i]!.target;
+          enterObserver?.unobserve(target);
+          const anim = pending.get(target);
+          if (!anim) continue;
+          pending.delete(target);
+          const keyframeEffect = anim.effect as KeyframeEffect | null;
+          keyframeEffect?.updateTiming({ delay: Math.min(i * ENTER_STAGGER_MS, ENTER_STAGGER_CAP_MS) });
+          anim.play();
+        }
+        if (pending.size === 0) {
+          enterObserver?.disconnect();
+          enterObserver = null;
+          enterFallbackObserver?.disconnect();
+          enterFallbackObserver = null;
+        }
+      },
+      { threshold: 0 },
+    );
+    for (const el of pending.keys()) enterObserver.observe(el);
+  };
+
+  if (opts.deferStart) opts.deferStart(startObserving);
+  else startObserving();
 }
 
 /**
@@ -696,4 +797,30 @@ export function initPageSwitch(): void {
       }
     }
   });
+
+  // Direct document load (loader active): park the page's content blocks right
+  // away behind the opaque loader, then start the same viewport-gated entrance
+  // when the loader veil begins to fade (`is-boot-revealing`, the same moment
+  // the CSS entrances are unpaused). Blocks already in view at that point rise
+  // in with a stagger; blocks below the fold wait until scrolled into view.
+  if (document.documentElement.classList.contains('is-booting')) {
+    runDefaultEntrance('fade', {
+      skipPersist: true,
+      deferStart: (start) => {
+        const root = document.documentElement;
+        const bootRevealing = (): boolean =>
+          root.classList.contains('is-boot-revealing') || !root.classList.contains('is-booting');
+        if (bootRevealing()) {
+          start();
+          return;
+        }
+        const mo = new MutationObserver(() => {
+          if (!bootRevealing()) return;
+          mo.disconnect();
+          start();
+        });
+        mo.observe(root, { attributes: true, attributeFilter: ['class'] });
+      },
+    });
+  }
 }

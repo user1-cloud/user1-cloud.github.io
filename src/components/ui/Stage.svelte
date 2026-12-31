@@ -992,12 +992,18 @@
           } else {
             noise.setPresence(0);
           }
-        } else if (noiseHiddenForBeacon || noiseCanvas.style.display === 'none') {
-          noiseCanvas.style.display = '';
+        } else {
+          // Restore on every non-beacon config, even if the beacon exit fade
+          // was interrupted before the canvas reached display:none. Otherwise
+          // a quick beacon → other-page bounce leaves the presence target at 0
+          // and the noise layer (blocks + waveform) never comes back.
+          if (noiseCanvas.style.display === 'none') noiseCanvas.style.display = '';
           noiseHiddenForBeacon = false;
-          noise.setPresence(noiseBootPending ? 0 : 1);
-        } else if (noiseBootPending) {
-          noise.setPresence(0, true);
+          if (noiseBootPending) {
+            noise.setPresence(0, true);
+          } else {
+            noise.setPresence(1);
+          }
         }
       }
 
@@ -1405,6 +1411,20 @@
       repelPointerInside = true;
       if (pageKind === 'beacon') {
         if (beaconDragging || beaconPinching) return;
+        // Overlay cards and shell UI (rails, nav panels, dialogs) sit above the
+        // map: no beacon hover, no magnetic snap, no camera pan while on them.
+        const overCard =
+          event.target instanceof Element &&
+          event.target.closest('[data-beacon-intro], nav, #rail, .dock, [role="dialog"], .search-scrim');
+        if (overCard) {
+          beaconPointerInside = false;
+          if (hoverBeacon) {
+            hoverBeacon = null;
+            if (canvas) canvas.style.cursor = 'grab';
+          }
+          emitBeaconSnap();
+          return;
+        }
         beaconPointerInside = true;
         beaconPointerX = event.clientX;
         beaconPointerY = event.clientY;
@@ -1722,6 +1742,16 @@
       beaconParallaxTZ = 0;
       beaconYawT = 0;
       beaconElevT = 0;
+      // A card may now sit under a stationary pointer: drop any hover lock.
+      if (beaconPointerInside) {
+        const under = document.elementFromPoint(beaconPointerX, beaconPointerY);
+        if (under?.closest('[data-beacon-intro], [data-beacon-trigger]')) {
+          beaconPointerInside = false;
+          hoverBeacon = null;
+          if (canvas) canvas.style.cursor = 'grab';
+          emitBeaconSnap();
+        }
+      }
       if (prefersReducedMotion()) {
         beaconFocusX = tx;
         beaconFocusZ = tz;

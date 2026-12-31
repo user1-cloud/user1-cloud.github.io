@@ -339,7 +339,8 @@
     background-color: color-mix(in oklab, var(--color-ink) 8%, transparent);
   }
 
-  .dock :global(.tool--rail[aria-current='page'])::after {
+  /* Current-page marker: expands from / collapses back into its midpoint. */
+  .dock :global(.tool--rail)::after {
     content: '';
     position: absolute;
     top: 50%;
@@ -349,6 +350,18 @@
     margin-top: -8px;
     border-radius: 1px;
     background-color: var(--color-klein-500);
+    opacity: 0;
+    transform: scaleY(0);
+    transform-origin: center;
+    pointer-events: none;
+    transition:
+      opacity var(--dur-base) var(--ease-out-quart),
+      transform var(--dur-base) var(--ease-out-quart);
+  }
+
+  .dock :global(.tool--rail[aria-current='page'])::after {
+    opacity: 1;
+    transform: scaleY(1);
   }
 
   /* — search dialog — */
@@ -519,13 +532,14 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .dock :global(.tool--rail:hover) {
+    .dock :global(.tool--rail[data-cursor-hover]) {
       color: var(--color-klein-600);
       background-color: color-mix(in oklab, var(--color-klein-500) 10%, transparent);
     }
 
-    .dock :global(.tool--rail:hover)::after {
+    .dock :global(.tool--rail[data-cursor-hover])::after {
       opacity: 0;
+      transform: scaleY(0);
     }
   }
 
@@ -568,7 +582,7 @@
       height: min(20px, calc(var(--rail-btn) - 10px));
     }
 
-    .dock :global(.tool--rail[aria-current='page'])::after {
+    .dock :global(.tool--rail)::after {
       top: auto;
       bottom: -5px;
       left: 50%;
@@ -576,6 +590,15 @@
       height: 2px;
       margin-top: 0;
       margin-left: -7px;
+      transform: scaleX(0);
+    }
+
+    .dock :global(.tool--rail[aria-current='page'])::after {
+      transform: scaleX(1);
+    }
+
+    .dock :global(.tool--rail[data-cursor-hover])::after {
+      transform: scaleX(0);
     }
 
     /* Leave the bottom dock uncovered and interactive while search is open. */
@@ -605,6 +628,10 @@
   @media (prefers-reduced-motion: reduce) {
     .dock :global(.tool) {
       transition-duration: 120ms;
+    }
+
+    .dock :global(.tool--rail)::after {
+      transition-duration: 1ms;
     }
   }
 </style>

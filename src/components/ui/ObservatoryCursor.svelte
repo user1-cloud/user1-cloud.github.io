@@ -117,6 +117,12 @@
   const TARGET_SELECTOR =
     'a[href], button:not([disabled]), [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="switch"], [data-cursor]';
 
+  /** Fixed shell UI (rails, nav panels, dialogs) outranks page content: while
+   *  the pointer is over one of these layers only controls inside that same
+   *  layer may be snapped to or magnet-activated — never a button hidden behind. */
+  const SHELL_LAYER_SELECTOR =
+    '.signal-nav, #rail, .dock, .signal-toggle, [role="dialog"], .search-scrim, .skip-link';
+
   let rootEl = $state<HTMLDivElement | null>(null);
   let enabled = $state(false);
 
@@ -198,11 +204,24 @@
 
     let targets: SnapTarget[] = [];
     let currentSnap: SnapTarget | null = null;
+    /** Control currently snapped to by the cursor; carries `data-cursor-hover`
+     *  so CSS hover visuals match what the reticle/locator frame shows. */
+    let snapHoverEl: HTMLElement | null = null;
+
+    function setSnapHover(el: HTMLElement | null): void {
+      if (el === snapHoverEl) return;
+      snapHoverEl?.removeAttribute('data-cursor-hover');
+      snapHoverEl = el;
+      if (el) el.setAttribute('data-cursor-hover', '');
+    }
+    /** Shell layer currently under the pointer (null when over page content). */
+    let pointerLayer: Element | null = null;
     /** Magnetic lock onto a beacon projected on the canvas (from Stage). */
     let beaconSnap: { x: number; y: number; state: 'select' | 'link' } | null = null;
     /** Beacon-page pointer focus: keep the cursor at the pointer but show the
      *  select/focus icon instead of snapping away to the target. */
     let pointerFocus = false;
+    let pointerFocusMode: 'select' | 'link' = 'select';
     let currentState = 'default';
     let currentModeText = '';
     let currentSnapshot: SnapTarget | null = null;
@@ -435,11 +454,22 @@
       }
     }
 
-    function updateSnapbox(now: number, snap: SnapTarget | null, magnetic: boolean, dt: number) {
+    function updateSnapbox(
+      now: number,
+      snap: SnapTarget | null,
+      magnetic: boolean,
+      dt: number,
+      liveBox: BoxFrame | null,
+    ) {
       const reduced = boxReduceMotion.matches;
 
       if (snap) {
-        const to = rectToBox(snap.rect);
+        // Prefer the control's live frame measured earlier this frame (cheap,
+        // read before any style writes): hover lift/shift, scale, entrance
+        // rise and scroll all move a control without firing the throttled
+        // rect refresh, so a cached rect would leave the box lagging behind
+        // and popping into place a beat later.
+        const to = liveBox ?? rectToBox(snap.rect);
         if (snap.el !== boxActiveTarget || !boxReady) {
           boxActiveTarget = snap.el;
           if (!boxReady || boxOpacity <= 0.02) {
@@ -451,7 +481,7 @@
             startBoxFlight(to, now);
           }
         } else if (!boxFlight) {
-          // Resting on the same control: track live layout (scroll / resize).
+          // Resting on the same control: hug its live frame every frame.
           box = to;
         }
         boxPhase = 'rest';
@@ -490,14 +520,19 @@
         const f = boxFlight;
         const p = Math.min(1, (now - f.start) / f.duration);
         const state = f.sample(p);
-        box.cx = state.cx;
-        box.cy = state.cy;
         // Width/height morph along the minimum-jerk progress s(t).
         const s = 10 * p ** 3 - 15 * p ** 4 + 6 * p ** 5;
-        box.w = f.from.w + (f.to.w - f.from.w) * s;
-        box.h = f.from.h + (f.to.h - f.from.h) * s;
+        // The animation curves were solved toward the destination sampled at
+        // launch (`f.to`). If the control has moved since (hover shift, scale,
+        // scroll), carry the residual displacement with s(t): position and
+        // velocity stay continuous and the box lands exactly on the live frame.
+        const dest = liveBox ?? f.to;
+        box.cx = state.cx + (dest.cx - f.to.cx) * s;
+        box.cy = state.cy + (dest.cy - f.to.cy) * s;
+        box.w = f.from.w + (dest.w - f.from.w) * s;
+        box.h = f.from.h + (dest.h - f.from.h) * s;
         if (p >= 1) {
-          box = { ...f.to };
+          box = { ...dest };
           boxFlight = null;
         }
       }
@@ -566,6 +601,7 @@
       let bestDist = Infinity;
       let bestArea = Infinity;
       for (const target of targets) {
+        if (pointerLayer && !pointerLayer.contains(target.el)) continue;
         const r = target.rect;
         const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
         const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
@@ -595,10 +631,12 @@
       now: number,
       snapInfo: { state: TargetInfo['state']; label: string; el: HTMLElement | null } | null,
     ) {
-      const modeText = snapInfo ? snapInfo.label : t('cursor.locator');
-      if (modeText !== currentModeText) {
-        currentModeText = modeText;
-        modeEl.textContent = modeText;
+      // Keep the last label while the locator fades out; resetting to the
+      // generic "locator" text here makes "定位" flash over the control the
+      // pointer just left.
+      if (snapInfo && snapInfo.label !== currentModeText) {
+        currentModeText = snapInfo.label;
+        modeEl.textContent = snapInfo.label;
         measureLocator();
       }
       const nextState = snapInfo ? snapInfo.state : 'default';
@@ -658,16 +696,25 @@
       const refreshEvery = dirty ? 64 : 160;
       if (now - lastRectRefresh >= refreshEvery) {
         targets = collectTargets();
+        const top = document.elementFromPoint(rawX, rawY);
+        pointerLayer = top instanceof Element ? top.closest(SHELL_LAYER_SELECTOR) : null;
         rectsDirty = false;
         lastRectRefresh = now;
       }
 
       const domSnap = findSnap(rawX, rawY);
       currentSnap = domSnap?.target ?? null;
+      setSnapHover(currentSnap?.el ?? null);
+      // Single live layout read for the snapped control, taken before any
+      // style writes this frame. Only one element is measured, and only while
+      // snapped; everything else keeps using the throttled target cache.
+      const liveBox = domSnap ? rectToBox(domSnap.target.el.getBoundingClientRect()) : null;
       // Magnetic beacon snap only takes over when no DOM control is closer:
       // buttons and links keep their normal pull, the open canvas pulls to the beacon.
-      const magnetic = !domSnap && beaconSnap ? beaconSnap : null;
-      const pointerFocusSnap = !domSnap && (magnetic ? magnetic.state === 'select' : pointerFocus);
+      // Over shell UI the page beneath neither pulls nor takes focus feedback.
+      const magnetic = !pointerLayer && !domSnap && beaconSnap ? beaconSnap : null;
+      const pointerFocusSnap =
+        !pointerLayer && !domSnap && (magnetic ? magnetic.state === 'select' : pointerFocus);
       const snapInfo = domSnap
         ? {
             x: domSnap.x,
@@ -680,8 +727,12 @@
           ? {
               x: rawX,
               y: rawY,
-              state: 'select' as const,
-              label: t('cursor.action.beacon'),
+              state: (magnetic ? magnetic.state : pointerFocusMode) as 'select' | 'link',
+              label: t(
+                (magnetic ? magnetic.state : pointerFocusMode) === 'link'
+                  ? 'cursor.action.open'
+                  : 'cursor.action.beacon',
+              ),
               el: null,
             }
           : magnetic
@@ -746,7 +797,7 @@
         root.classList.toggle('is-magnetic', magneticSnap);
       }
 
-      updateSnapbox(now, domSnap?.target ?? null, magneticSnap, dt);
+      updateSnapbox(now, domSnap?.target ?? null, magneticSnap, dt, liveBox);
 
       const locW = locatorWidth || 120;
       const locH = locatorHeight || 26;
@@ -789,6 +840,8 @@
       if (event.pointerType !== 'mouse') return;
       rawX = event.clientX;
       rawY = event.clientY;
+      pointerLayer =
+        event.target instanceof Element ? event.target.closest(SHELL_LAYER_SELECTOR) : null;
       if (!started) {
         started = true;
         dotX = rawX;
@@ -806,6 +859,7 @@
     }
 
     function hide() {
+      setSnapHover(null);
       if (!visible && !beaconSnap) return;
       visible = false;
       beaconSnap = null;
@@ -843,8 +897,10 @@
     }
 
     function onBeaconPointerFocus(event: Event) {
-      const detail = (event as CustomEvent<{ active?: boolean } | undefined>).detail;
+      const detail = (event as CustomEvent<{ active?: boolean; state?: string } | undefined>)
+        .detail;
       pointerFocus = !!detail?.active;
+      pointerFocusMode = detail?.state === 'link' ? 'link' : 'select';
       rectsDirty = true;
     }
 
@@ -852,6 +908,11 @@
       if (event.pointerType !== 'mouse' || event.button !== 0) return;
       if (!currentSnap) return;
       if (currentSnap.el.contains(event.target as Node)) return;
+      // Never magnet-activate a control that sits under a higher-priority shell
+      // layer (the snap may be one frame stale right after entering that layer).
+      const top = document.elementFromPoint(event.clientX, event.clientY);
+      const shell = top instanceof Element ? top.closest(SHELL_LAYER_SELECTOR) : null;
+      if (shell && !shell.contains(currentSnap.el)) return;
       // Magnetic activation: the visual cursor is snapped onto the target, so
       // a click inside the magnet zone should activate that target too.
       event.preventDefault();

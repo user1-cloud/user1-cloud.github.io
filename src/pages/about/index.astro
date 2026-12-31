@@ -5,6 +5,7 @@ import { STATION } from '@/content/station';
 import { formatDate, formatIsoDate, getArticles } from '@/lib/articles';
 import { zh } from '@/i18n/zh';
 import { en } from '@/i18n/en';
+import { getEntry, render } from 'astro:content';
 
 const articles = await getArticles();
 const totalRecords = articles.length;
@@ -28,27 +29,48 @@ const bands = [...bandCounts.entries()]
 const maxBand = Math.max(1, ...bands.map((band) => band.count));
 const bandRows = bands.map((band) => ({ ...band, ratio: band.count / maxBand }));
 
+/* 关于页「观测参数」以上的正文来自 Markdown 内容集合（src/content/about/）：
+   普通 Markdown，可写多个 ## 标题；页面按标题顺序自动编号，并生成右侧导航。 */
+const zhEntry = await getEntry('about', 'zh');
+const enEntry = await getEntry('about', 'en');
+if (!zhEntry || !enEntry) {
+  throw new Error('缺少关于页正文：请在 src/content/about/ 下提供 zh.md 与 en.md');
+}
+const [{ Content: AboutZh, headings: zhHeadings }, { Content: AboutEn, headings: enHeadings }] =
+  await Promise.all([render(zhEntry), render(enEntry)]);
+const zhSections = zhHeadings.filter((heading) => heading.depth === 2);
+const enSections = enHeadings.filter((heading) => heading.depth === 2);
+const padIndex = (value: number): string => String(value).padStart(2, '0');
+const paramsIndex = padIndex(zhSections.length + 1);
+const bandsIndex = padIndex(zhSections.length + 2);
+
+const totalNavItems = zhSections.length + 2;
+const navWeight = (index: number): number =>
+  Math.round((1 - (index * 0.56) / Math.max(1, totalNavItems - 1)) * 100) / 100;
+
 const navItems = [
-  {
-    id: 'log',
-    href: '#log',
-    label: zh['about.sectionLog'],
-    labelEn: en['about.sectionLog'],
-    weight: 1,
-  },
+  ...zhSections.map((heading, index) => ({
+    id: heading.slug,
+    href: `#${heading.slug}`,
+    label: heading.text,
+    labelEn: enSections[index]?.text ?? heading.text,
+    idEn: enSections[index]?.slug,
+    hrefEn: enSections[index] ? `#${enSections[index].slug}` : undefined,
+    weight: navWeight(index),
+  })),
   {
     id: 'params',
     href: '#params',
     label: zh['about.sectionParams'],
     labelEn: en['about.sectionParams'],
-    weight: 0.72,
+    weight: navWeight(zhSections.length),
   },
   {
     id: 'bands',
     href: '#bands',
     label: zh['about.sectionBands'],
     labelEn: en['about.sectionBands'],
-    weight: 0.48,
+    weight: navWeight(zhSections.length + 1),
   },
 ];
 
@@ -102,31 +124,17 @@ const navItems = [
         <StationChannels client:load channels={STATION.channels} />
       </header>
 
-      <section class="about__section" id="log">
-        <h2 class="about__heading">
-          <span class="about__index num" aria-hidden="true">
-            01
-          </span>
-          <span data-i18n="about.sectionLog">站志</span>
-        </h2>
-        <div class="log">
-          {STATION.log.zh.map((paragraph, index) => (
-            <p
-              class="log__p"
-              data-bilingual
-              data-zh={paragraph}
-              data-en={STATION.log.en[index] ?? paragraph}
-            >
-              {paragraph}
-            </p>
-          ))}
-        </div>
-      </section>
+      <div class="about-md" data-lang="zh" data-glass="body">
+        <AboutZh />
+      </div>
+      <div class="about-md" data-lang="en" data-glass="body">
+        <AboutEn />
+      </div>
 
       <section class="about__section" id="params">
         <h2 class="about__heading">
           <span class="about__index num" aria-hidden="true">
-            02
+            {paramsIndex}
           </span>
           <span data-i18n="about.sectionParams">观测参数</span>
         </h2>
@@ -172,7 +180,7 @@ const navItems = [
       <section class="about__section" id="bands">
         <h2 class="about__heading">
           <span class="about__index num" aria-hidden="true">
-            03
+            {bandsIndex}
           </span>
           <span data-i18n="about.sectionBands">接收频段</span>
         </h2>
@@ -222,9 +230,123 @@ const navItems = [
     scroll-margin-top: clamp(32px, 8vh, 80px);
   }
 
-  .page-head + .about__section {
-    border-top: 0;
-    padding-top: 0;
+  /* — Markdown 正文（观测参数以上部分，zh/en 两份按 html lang 切换显示） — */
+  .about-md {
+    margin-top: var(--space-8);
+    padding: clamp(20px, 2.5vw, 34px) clamp(18px, 2.8vw, 38px) clamp(22px, 2.6vw, 36px);
+    border-radius: var(--radius-xl);
+    counter-reset: about-sec;
+    /* material: [data-glass='body'] in styles/glass.css */
+  }
+
+  .about-md[data-lang='en'] {
+    display: none;
+  }
+
+  :global(html[lang='en']) .about-md[data-lang='zh'] {
+    display: none;
+  }
+
+  :global(html[lang='en']) .about-md[data-lang='en'] {
+    display: block;
+  }
+
+  .about-md :global(h2) {
+    counter-increment: about-sec;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 0 0 var(--space-5);
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: 1.16rem;
+    font-weight: 700;
+    line-height: 1.4;
+    letter-spacing: 0.02em;
+    scroll-margin-top: clamp(32px, 8vh, 80px);
+  }
+
+  .about-md :global(h2:not(:first-of-type)) {
+    margin-top: var(--space-8);
+    padding-top: var(--space-7);
+    border-top: 1px solid var(--color-line);
+  }
+
+  .about-md :global(h2::before) {
+    content: counter(about-sec, decimal-leading-zero);
+    flex: none;
+    color: var(--color-klein-500);
+    font-family: var(--font-ui);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .about-md :global(h3) {
+    margin: var(--space-6) 0 var(--space-3);
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.5;
+    scroll-margin-top: clamp(32px, 8vh, 80px);
+  }
+
+  .about-md :global(p) {
+    margin: 0;
+    color: var(--color-ink-2);
+    font-family: var(--font-cjk);
+    font-size: var(--fs-body);
+    line-height: 1.9;
+  }
+
+  .about-md :global(p + p),
+  .about-md :global(ul + p),
+  .about-md :global(ol + p),
+  .about-md :global(blockquote + p) {
+    margin-top: var(--space-4);
+  }
+
+  .about-md :global(ul),
+  .about-md :global(ol) {
+    margin: var(--space-4) 0 0;
+    padding-left: 1.4em;
+    color: var(--color-ink-2);
+    font-family: var(--font-cjk);
+    font-size: var(--fs-body);
+    line-height: 1.9;
+  }
+
+  .about-md :global(li + li) {
+    margin-top: 6px;
+  }
+
+  .about-md :global(strong) {
+    color: var(--color-ink);
+    font-weight: 700;
+  }
+
+  .about-md :global(a) {
+    color: var(--color-klein-600);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.22em;
+  }
+
+  .about-md :global(blockquote) {
+    margin: var(--space-4) 0 0;
+    padding-left: var(--space-4);
+    border-left: 2px solid var(--color-klein-500);
+    color: var(--color-muted);
+    font-family: var(--font-cjk);
+    font-size: var(--fs-body);
+    line-height: 1.8;
+  }
+
+  .about-md :global(code) {
+    font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+    font-size: 0.92em;
   }
 
   .about__heading {
@@ -246,19 +368,6 @@ const navItems = [
     font-size: var(--fs-label);
     font-weight: 600;
     letter-spacing: 0.08em;
-  }
-
-  .log {
-    display: grid;
-    gap: var(--space-4);
-  }
-
-  .log__p {
-    margin: 0;
-    color: var(--color-ink-2);
-    font-family: var(--font-cjk);
-    font-size: var(--fs-body);
-    line-height: 1.9;
   }
 
   .readings {

@@ -1109,6 +1109,11 @@
         <span class="signal-block__title">
           {ui.locale === 'en' ? block.article.titleEn : block.article.title}
         </span>
+        <span class="signal-block__desc">
+          <span class="signal-block__desc-inner">
+            {ui.locale === 'en' ? block.article.excerptEn : block.article.excerpt}
+          </span>
+        </span>
         <span class="signal-block__sub">
           <span class="num">#{String(block.slot + 1).padStart(2, '0')}</span>
           <span class="signal-block__dots"></span>
@@ -1240,29 +1245,19 @@
     padding: 26px 12px 10px;
     background-image: linear-gradient(
       to top,
-      color-mix(in oklab, var(--color-klein-800) 88%, transparent) 0%,
-      color-mix(in oklab, var(--color-klein-800) 56%, transparent) 52%,
+      color-mix(in oklab, var(--color-klein-800) 90%, transparent) 0%,
+      color-mix(in oklab, var(--color-klein-800) 74%, transparent) 58%,
+      color-mix(in oklab, var(--color-klein-800) 30%, transparent) 84%,
       transparent 100%
     );
     border-radius: 0 0 16px 16px;
     color: var(--color-specular);
-    opacity: 0;
-    transform: translate3d(0, 6px, 0);
-    transition:
-      opacity 300ms var(--ease-out-quart),
-      transform 420ms var(--ease-out-expo);
+    opacity: var(--chrome, 1);
     pointer-events: none;
   }
 
   .signal-block--lead .signal-block__meta {
     border-radius: 0 0 20px 20px;
-  }
-
-  .signal-block--lead .signal-block__meta,
-  .signal-block:hover .signal-block__meta,
-  .signal-block:focus-visible .signal-block__meta {
-    opacity: var(--chrome, 1);
-    transform: translate3d(0, 0, 0);
   }
 
   .signal-block__title {
@@ -1278,6 +1273,29 @@
 
   .signal-block--lead .signal-block__title {
     font-size: clamp(0.94rem, 0.8rem + 0.42vw, 1.24rem);
+  }
+
+  /* Excerpt: collapsed at rest, revealed on hover / keyboard focus. */
+  .signal-block__desc {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows 340ms var(--ease-out-quart),
+      opacity 220ms var(--ease-out-quart);
+  }
+
+  .signal-block__desc-inner {
+    display: -webkit-box;
+    overflow: hidden;
+    min-height: 0;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font-size: clamp(0.68rem, 0.62rem + 0.2vw, 0.78rem);
+    line-height: 1.55;
+    color: color-mix(in oklab, var(--color-specular) 86%, transparent);
+    text-wrap: pretty;
   }
 
   .signal-block__sub {
@@ -1310,13 +1328,17 @@
 
   @media (hover: none) {
     .signal-block__meta {
-      opacity: var(--chrome, 1);
-      transform: translate3d(0, 0, 0);
       padding: 18px 9px 8px;
     }
   }
 
   @media (hover: hover) and (pointer: fine) {
+    .signal-block:hover .signal-block__desc,
+    .signal-block:focus-visible .signal-block__desc {
+      grid-template-rows: 1fr;
+      opacity: 1;
+    }
+
     .signal-block:hover .signal-block__frame,
     .signal-block:focus-visible .signal-block__frame {
       border-color: color-mix(in oklab, var(--color-klein-500) 48%, transparent);
@@ -1339,6 +1361,10 @@
   @media (prefers-reduced-motion: reduce) {
     .signal-block__tag-dot {
       animation: none;
+    }
+
+    .signal-block__desc {
+      transition-duration: 120ms;
     }
   }
 </style>

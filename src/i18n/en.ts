@@ -1,6 +1,9 @@
 import type { MessageKey } from './zh';
 
-/** English dictionary. Typed as `Record<MessageKey, string>` so a missing key fails the build. */
+/**
+ * English dictionary. Typed as `Record<MessageKey, string>` so a missing key fails the build.
+ * 站长名主用中文「静态空洞」；英文中的 "Static Void" 为暂用译名，非正式定名。
+ */
 export const en: Record<MessageKey, string> = {
   'meta.siteName': 'Static Void Observatory',
   'meta.title': 'Static Void Observatory',

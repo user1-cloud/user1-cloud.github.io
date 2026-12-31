@@ -22,6 +22,7 @@ pnpm-debug.log*
 .idea/
 
 # local scratch space
+草稿/
 .workbuddy/
 .wrangler/
 参考图/

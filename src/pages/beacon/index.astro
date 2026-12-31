@@ -377,14 +377,22 @@ const navItems = BEACONS.map((entry, index) => ({
     let edgePointerActive = false;
     let pointerOverTrigger = false;
     let pointerFocusOn = false;
+    let pointerFocusMode: 'select' | 'link' = 'select';
 
     const edgeHaloRadius = () => (window.innerWidth < 768 ? 96 : 140);
 
-    const nearestLabelBox = (x: number, y: number): PlacedLabel | null => {
+    const nearestLabelBox = (
+      x: number,
+      y: number,
+      includeSelected = false,
+    ): PlacedLabel | null => {
       const halo = edgeHaloRadius();
       let best: PlacedLabel | null = null;
       let bestD2 = halo * halo;
       for (const p of placedLabels) {
+        // Click-focus must not re-target the already focused beacon, but the
+        // focus tether is still drawn for it (as an "open" guide).
+        if (!includeSelected && selectedId && p.id === selectedId) continue;
         const inside =
           x >= p.left && x <= p.left + p.width && y >= p.top && y <= p.top + p.height;
         if (inside) continue;
@@ -399,11 +407,14 @@ const navItems = BEACONS.map((entry, index) => ({
       return best;
     };
 
-    const setPointerFocus = (active: boolean) => {
-      if (active === pointerFocusOn) return;
+    const setPointerFocus = (active: boolean, mode: 'select' | 'link' = 'select') => {
+      if (active === pointerFocusOn && (!active || mode === pointerFocusMode)) return;
       pointerFocusOn = active;
+      pointerFocusMode = mode;
       window.dispatchEvent(
-        new CustomEvent('observatory:beacon-pointer-focus', { detail: { active } }),
+        new CustomEvent('observatory:beacon-pointer-focus', {
+          detail: { active, state: active ? mode : undefined },
+        }),
       );
     };
 
@@ -424,7 +435,14 @@ const navItems = BEACONS.map((entry, index) => ({
       }
       const px = edgePointerX;
       const py = edgePointerY;
-      const box = nearestLabelBox(px, py);
+      const under =
+        px >= 0 && py >= 0 ? document.elementFromPoint(px, py) : null;
+      if (under?.closest('[data-beacon-intro], [data-beacon-trigger], nav, #rail, .dock, [role="dialog"], .search-scrim')) {
+        clearTether();
+        setPointerFocus(false);
+        return;
+      }
+      const box = nearestLabelBox(px, py, true);
       const id = box?.id ?? hoverId;
       const point = id ? (lastPoints.get(id) ?? box?.point ?? null) : null;
       if (!id || !point) {
@@ -469,7 +487,7 @@ const navItems = BEACONS.map((entry, index) => ({
           tether.setAttribute('points', points);
         }
       }
-      setPointerFocus(true);
+      setPointerFocus(true, id === selectedId ? 'link' : 'select');
     };
 
     const refreshEdgeSnap = () => {
@@ -606,7 +624,7 @@ const navItems = BEACONS.map((entry, index) => ({
         edgePointerX = event.clientX;
         edgePointerY = event.clientY;
         const target = event.target instanceof Element ? event.target : null;
-        pointerOverTrigger = !!target?.closest('[data-beacon-trigger]');
+        pointerOverTrigger = !!target?.closest('[data-beacon-trigger], [data-beacon-intro]');
         updateFocusVisual();
       },
       { passive: true },
@@ -628,9 +646,11 @@ const navItems = BEACONS.map((entry, index) => ({
       (event) => {
         if (!isBeaconPage() || event.button !== 0) return;
         const target = event.target instanceof Element ? event.target : null;
+        // Shell UI (rails, nav panels, dialogs) owns its clicks: a click on the
+        // rail padding/gaps must not fall through to a beacon title underneath.
         if (
           target?.closest(
-            '[data-beacon-trigger], a[href], button, [role="button"], input, textarea, select, [contenteditable="true"], [data-cursor]',
+            '[data-beacon-trigger], a[href], button, [role="button"], input, textarea, select, [contenteditable="true"], [data-cursor], nav, #rail, .dock, [role="dialog"], .search-scrim',
           )
         ) {
           return;

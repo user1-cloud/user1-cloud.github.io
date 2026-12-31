@@ -3,10 +3,15 @@
   import Icon from './Icon.svelte';
   import type { StationChannel } from '@/content/station';
   import { t } from '@/i18n';
+  import { ui } from '@/state/ui.svelte';
   import { copyText, isBrowser, promptCopy } from '@/lib/platform';
   import { announce } from '@/state/actions';
 
   let { channels }: { channels: StationChannel[] } = $props();
+
+  /** 信道名称按当前界面语言取用，英文界面缺失时回退中文。 */
+  const channelLabel = (channel: StationChannel): string =>
+    ui.locale === 'en' && channel.labelEn ? channel.labelEn : channel.label;
 
   let copiedId = $state('');
   let timer = 0;
@@ -19,7 +24,7 @@
     if (!channel.copy) return;
     const result = await copyText(channel.copy);
     if (result === 'copied') {
-      announce(t('about.channelCopied', { label: channel.label }));
+      announce(t('about.channelCopied', { label: channelLabel(channel) }));
       copiedId = channel.id;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
@@ -27,7 +32,7 @@
       }, 1800);
       return;
     }
-    promptCopy(channel.copy, t('about.channelCopyPrompt', { label: channel.label }));
+    promptCopy(channel.copy, t('about.channelCopyPrompt', { label: channelLabel(channel) }));
     announce(t('about.channelCopyFailed'), { tone: 'alert', visual: true });
   }
 </script>
@@ -42,8 +47,8 @@
             href={channel.href}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label={channel.label}
-            title={channel.label}
+            aria-label={channelLabel(channel)}
+            title={channelLabel(channel)}
           >
             <Icon name={channel.icon} size={19} />
           </a>
@@ -51,8 +56,8 @@
           <button
             type="button"
             class={['channel', 'pill-btn', { 'is-copied': copiedId === channel.id }]}
-            aria-label={t('about.channelCopy', { label: channel.label })}
-            title={t('about.channelCopy', { label: channel.label })}
+            aria-label={t('about.channelCopy', { label: channelLabel(channel) })}
+            title={t('about.channelCopy', { label: channelLabel(channel) })}
             onclick={() => copyChannel(channel)}
           >
             {#if copiedId === channel.id}
