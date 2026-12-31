@@ -1,0 +1,949 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import { BEACONS } from '@/content/beacons';
+import { translate, type Locale } from '@/i18n';
+
+interface Props {
+  locale?: Locale;
+}
+const { locale = 'zh' } = Astro.props;
+const nameOf = (entry: (typeof BEACONS)[number]): string =>
+  locale === 'en' ? entry.nameEn : entry.nameZh;
+const introOf = (entry: (typeof BEACONS)[number]): string =>
+  locale === 'en' ? entry.introEn : entry.introZh;
+
+const navItems = BEACONS.map((entry, index) => ({
+  id: entry.id,
+  href: `#${entry.id}`,
+  label: nameOf(entry),
+  weight: Math.max(0.44, 1 - index * 0.18),
+}));
+---
+
+<BaseLayout
+  locale={locale}
+  title={translate(locale, 'beacon.metaTitle')}
+  description={translate(locale, 'beacon.metaDescription')}
+  stage={{ kind: 'beacon' }}
+  nav={{
+    items: navItems,
+    labelKey: 'beacon.navLabel',
+    captionKey: 'nav.caption',
+    display: 'title',
+    selectable: true,
+  }}
+>
+  <div class="beacon-shell">
+    <main id="main" tabindex="-1" class="beacon-main">
+      <header class="beacon-head">
+        <h1 class="page-title" data-switch="page-title">{translate(locale, 'beacon.title')}</h1>
+      </header>
+
+      <div class="beacon-overlay" data-beacon-overlay aria-live="polite">
+        <svg class="beacon-leaders" data-beacon-leaders aria-hidden="true">
+          {BEACONS.map((entry) => (
+            <polyline
+              class="beacon-leader"
+              data-beacon-line={entry.id}
+              points=""
+              fill="none"
+            ></polyline>
+          ))}
+          <polyline class="beacon-tether" data-beacon-tether points="" fill="none"></polyline>
+        </svg>
+
+        {BEACONS.map((entry) => (
+          <div
+            class="beacon-callout"
+            data-beacon-callout={entry.id}
+            data-side={entry.labelSide}
+            data-href={entry.href}
+          >
+            <a
+              class="beacon-title"
+              data-beacon-trigger={entry.id}
+              href={entry.href}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="beacon-title__text" aria-hidden="true">{nameOf(entry)}</span>
+              <span class="beacon-title__icon" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                  <path
+                    d="M3 9 9 3M4.5 3H9v4.5"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"></path>
+                </svg>
+              </span>
+              <span class="beacon-title__hint">{`${translate(locale, 'beacon.external')} · ${nameOf(entry)}`}</span>
+            </a>
+
+            <article
+              class="beacon-intro"
+              data-glass="surface"
+              data-beacon-intro={entry.id}
+              hidden
+            >
+              <h2 class="beacon-intro__title">{nameOf(entry)}</h2>
+              <p class="beacon-intro__text">{introOf(entry)}</p>
+            </article>
+          </div>
+        ))}
+      </div>
+    </main>
+  </div>
+</BaseLayout>
+
+<script>
+  declare global {
+    interface Window {
+      __beaconBound?: boolean;
+    }
+  }
+
+  if (!window.__beaconBound) {
+    window.__beaconBound = true;
+
+    type BeaconPoint = {
+      id: string;
+      x: number;
+      y: number;
+      baseX: number;
+      baseY: number;
+    };
+
+    type BeaconMeta = {
+      href: string;
+      side: 1 | -1;
+    };
+
+    const meta = new Map<string, BeaconMeta>();
+    const titles = new Map<string, HTMLAnchorElement>();
+    const intros = new Map<string, HTMLElement>();
+    const lines = new Map<string, SVGPolylineElement>();
+    let tether: SVGPolylineElement | null = null;
+    let overlay: HTMLElement | null = null;
+    let selectedId: string | null = null;
+    let hoverId: string | null = null;
+    let lastPoints = new Map<string, BeaconPoint>();
+    let placedLabels: PlacedLabel[] = [];
+    let collected = false;
+
+    /* ── Per-frame write guards ────────────────────────────────────────────────
+       placeOne() runs for every beacon on every rAF tick. Writing an unchanged
+       style/attribute still dirties the element, and reading offsetWidth there
+       forces a synchronous layout per beacon per frame (measured ~530 layouts/s
+       on the beacon page). Only touch the DOM when a value actually changed and
+       memoise the measured label sizes (keyed by text so i18n swaps re-measure).
+       ────────────────────────────────────────────────────────────────────────── */
+    type StyleProps = { visibility?: string; pointerEvents?: string; transform?: string };
+    const styleSnaps = new WeakMap<Element, StyleProps>();
+    const pointsSnaps = new WeakMap<Element, string>();
+    const titleMetrics = new Map<string, { key: string; width: number; height: number }>();
+    const introMetrics = new Map<string, { key: string; width: number; height: number }>();
+
+    const setStyle = (el: HTMLElement | SVGElement, prop: keyof StyleProps, value: string) => {
+      let snap = styleSnaps.get(el);
+      if (!snap) {
+        snap = {};
+        styleSnaps.set(el, snap);
+      }
+      if (snap[prop] === value) return;
+      snap[prop] = value;
+      el.style[prop] = value;
+    };
+
+    const measureTitle = (
+      id: string,
+      title: HTMLElement,
+      active: boolean,
+    ): { width: number; height: number } => {
+      const text = title.textContent ?? '';
+      const key = `${text}|${active ? 1 : 0}`;
+      let metric = titleMetrics.get(id);
+      if (!metric || metric.key !== key) {
+        metric = {
+          key,
+          width: title.offsetWidth || 96,
+          height: title.offsetHeight || 26,
+        };
+        titleMetrics.set(id, metric);
+      }
+      return metric;
+    };
+
+    const measureIntro = (
+      id: string,
+      intro: HTMLElement,
+      narrow: boolean,
+    ): { width: number; height: number } => {
+      const text = intro.textContent ?? '';
+      const key = `${text}|${narrow ? 1 : 0}`;
+      let metric = introMetrics.get(id);
+      if (!metric || metric.key !== key) {
+        metric = {
+          key,
+          width: intro.offsetWidth || (narrow ? 210 : 238),
+          height: intro.offsetHeight || 92,
+        };
+        introMetrics.set(id, metric);
+      }
+      return metric;
+    };
+
+    const isBeaconPage = () =>
+      document.body instanceof HTMLElement && document.body.dataset.pageClass === 'beacon';
+
+    const clampN = (value: number, min: number, max: number) =>
+      Math.min(Math.max(value, min), Math.max(min, max));
+
+    const emitSelect = (id: string | null) => {
+      window.dispatchEvent(new CustomEvent('observatory:select', { detail: { id } }));
+    };
+
+    const openSite = (href: string | undefined) => {
+      if (!href) return;
+      const link = document.createElement('a');
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    };
+
+    const collect = () => {
+      meta.clear();
+      titles.clear();
+      intros.clear();
+      lines.clear();
+      placedLabels = [];
+      tether = null;
+      overlay = null;
+      collected = true;
+      if (!isBeaconPage()) return;
+      overlay = document.querySelector<HTMLElement>('[data-beacon-overlay]');
+      tether = document.querySelector<SVGPolylineElement>('[data-beacon-tether]');
+      overlay?.classList.remove('is-ready');
+      document.querySelectorAll<SVGPolylineElement>('[data-beacon-line]').forEach((line) => {
+        const id = line.dataset.beaconLine;
+        if (id) lines.set(id, line);
+      });
+      document.querySelectorAll<HTMLElement>('[data-beacon-callout]').forEach((node) => {
+        const id = node.dataset.beaconCallout;
+        if (!id) return;
+        meta.set(id, {
+          href: node.dataset.href ?? '',
+          side: node.dataset.side === '-1' ? -1 : 1,
+        });
+        const title = node.querySelector<HTMLAnchorElement>('[data-beacon-trigger]');
+        const intro = node.querySelector<HTMLElement>('[data-beacon-intro]');
+        if (title) titles.set(id, title);
+        if (intro) intros.set(id, intro);
+      });
+    };
+
+    const ensureDom = () => {
+      const first = titles.values().next().value as HTMLAnchorElement | undefined;
+      if (!collected || !first || !first.isConnected) collect();
+    };
+
+    type PlacedLabel = {
+      id: string;
+      point: BeaconPoint;
+      side: 1 | -1;
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+      active: boolean;
+      offscreen: boolean;
+    };
+
+    /** Lay out every label, keep boxes inside the viewport even when their
+     *  beacon is offscreen, then separate overlapping boxes. */
+    const layoutLabels = (points: Map<string, BeaconPoint>): PlacedLabel[] => {
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const narrow = width < 768;
+      const reach = narrow ? 46 : 74;
+      const rise = narrow ? 34 : 46;
+      const margin = 14;
+      const bottomGuard = narrow ? 86 : margin;
+      const placed: PlacedLabel[] = [];
+
+      for (const [id, point] of points) {
+        const info = meta.get(id);
+        const title = titles.get(id);
+        const line = lines.get(id);
+        if (!info || !title || !line) continue;
+        const active = selectedId === id;
+        title.classList.toggle('is-active', active);
+        title.classList.toggle('is-hover', hoverId === id);
+        line.classList.toggle('is-active', active);
+        line.classList.toggle('is-hover', hoverId === id);
+        const metric = measureTitle(id, title, active);
+        const w = metric.width;
+        const h = metric.height;
+        const side = info.side;
+        const rawLeft = side > 0 ? point.baseX + reach : point.baseX - reach - w;
+        const rawTop = point.baseY - rise - h * 0.5;
+        const tipOut =
+          point.x < 0 || point.x > width || point.y < 0 || point.y > height;
+        const baseOut =
+          point.baseX < 0 ||
+          point.baseX > width ||
+          point.baseY < 0 ||
+          point.baseY > height;
+        const boxClamped =
+          rawLeft < margin ||
+          rawLeft > width - margin - w ||
+          rawTop < margin ||
+          rawTop > height - bottomGuard - h;
+        const offscreen = tipOut || baseOut || boxClamped;
+        let left = clampN(rawLeft, margin, width - margin - w);
+        let top = clampN(rawTop, margin, height - bottomGuard - h);
+        placed.push({
+          id,
+          point,
+          side,
+          left,
+          top,
+          width: w,
+          height: h,
+          active,
+          offscreen,
+        });
+      }
+
+      // Pairwise separation: nudge overlapping capsules apart along the axis
+      // with the smaller penetration, re-clamping to the viewport each pass.
+      const gap = 6;
+      for (let pass = 0; pass < 24; pass += 1) {
+        let moved = false;
+        for (let i = 0; i < placed.length; i += 1) {
+          for (let j = i + 1; j < placed.length; j += 1) {
+            const a = placed[i]!;
+            const b = placed[j]!;
+            const overlapX = Math.min(a.left + a.width + gap - b.left, b.left + b.width + gap - a.left);
+            const overlapY = Math.min(a.top + a.height + gap - b.top, b.top + b.height + gap - a.top);
+            if (overlapX <= 0 || overlapY <= 0) continue;
+            moved = true;
+            if (overlapY <= overlapX) {
+              const dir = a.top + a.height * 0.5 <= b.top + b.height * 0.5 ? -1 : 1;
+              const push = overlapY * 0.5 + 0.1;
+              a.top += dir * push;
+              b.top -= dir * push;
+            } else {
+              const dir = a.left + a.width * 0.5 <= b.left + b.width * 0.5 ? -1 : 1;
+              const push = overlapX * 0.5 + 0.1;
+              a.left += dir * push;
+              b.left -= dir * push;
+            }
+            a.left = clampN(a.left, margin, width - margin - a.width);
+            a.top = clampN(a.top, margin, height - bottomGuard - a.height);
+            b.left = clampN(b.left, margin, width - margin - b.width);
+            b.top = clampN(b.top, margin, height - bottomGuard - b.height);
+          }
+        }
+        if (!moved) break;
+      }
+      return placed;
+    };
+
+    /* Unified focus feedback: a leader from the pointer to the beacon tip;
+       if the tip is outside the viewport, the leader points to the clamped
+       title capsule instead. The cursor itself switches to the focus icon. */
+    let tetherKey = '';
+    let edgePointerX = -1;
+    let edgePointerY = -1;
+    let edgePointerActive = false;
+    let pointerOverTrigger = false;
+    let pointerFocusOn = false;
+    let pointerFocusMode: 'select' | 'link' = 'select';
+
+    const edgeHaloRadius = () => (window.innerWidth < 768 ? 96 : 140);
+
+    const nearestLabelBox = (
+      x: number,
+      y: number,
+      includeSelected = false,
+    ): PlacedLabel | null => {
+      const halo = edgeHaloRadius();
+      let best: PlacedLabel | null = null;
+      let bestD2 = halo * halo;
+      for (const p of placedLabels) {
+        // Click-focus must not re-target the already focused beacon, but the
+        // focus tether is still drawn for it (as an "open" guide).
+        if (!includeSelected && selectedId && p.id === selectedId) continue;
+        const inside =
+          x >= p.left && x <= p.left + p.width && y >= p.top && y <= p.top + p.height;
+        if (inside) continue;
+        const dx = Math.max(p.left - x, 0, x - (p.left + p.width));
+        const dy = Math.max(p.top - y, 0, y - (p.top + p.height));
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= bestD2) {
+          bestD2 = d2;
+          best = p;
+        }
+      }
+      return best;
+    };
+
+    const setPointerFocus = (active: boolean, mode: 'select' | 'link' = 'select') => {
+      if (active === pointerFocusOn && (!active || mode === pointerFocusMode)) return;
+      pointerFocusOn = active;
+      pointerFocusMode = mode;
+      window.dispatchEvent(
+        new CustomEvent('observatory:beacon-pointer-focus', {
+          detail: { active, state: active ? mode : undefined },
+        }),
+      );
+    };
+
+    const clearTether = () => {
+      if (tetherKey === '') return;
+      tetherKey = '';
+      if (tether && pointsSnaps.get(tether) !== '') {
+        pointsSnaps.set(tether, '');
+        tether.setAttribute('points', '');
+      }
+    };
+
+    const updateFocusVisual = () => {
+      if (!isBeaconPage() || !edgePointerActive || pointerOverTrigger) {
+        clearTether();
+        setPointerFocus(false);
+        return;
+      }
+      const px = edgePointerX;
+      const py = edgePointerY;
+      const under =
+        px >= 0 && py >= 0 ? document.elementFromPoint(px, py) : null;
+      if (under?.closest('[data-beacon-intro], [data-beacon-trigger], nav, #rail, .dock, [role="dialog"], .search-scrim')) {
+        clearTether();
+        setPointerFocus(false);
+        return;
+      }
+      const box = nearestLabelBox(px, py, true);
+      const id = box?.id ?? hoverId;
+      const point = id ? (lastPoints.get(id) ?? box?.point ?? null) : null;
+      if (!id || !point) {
+        clearTether();
+        setPointerFocus(false);
+        return;
+      }
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      let endX: number;
+      let endY: number;
+      const tipOnScreen =
+        point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height;
+      if (tipOnScreen) {
+        endX = point.x;
+        endY = point.y;
+      } else {
+        const labelBox = box && box.id === id ? box : placedLabels.find((p) => p.id === id);
+        if (labelBox) {
+          endX = clampN(px, labelBox.left, labelBox.left + labelBox.width);
+          endY = clampN(py, labelBox.top, labelBox.top + labelBox.height);
+        } else {
+          endX = clampN(point.x, 0, width);
+          endY = clampN(point.y, 0, height);
+        }
+      }
+      const dx = endX - px;
+      const dy = endY - py;
+      const len = Math.hypot(dx, dy);
+      let midX = (px + endX) * 0.5;
+      let midY = (py + endY) * 0.5;
+      if (len > 12) {
+        const bend = Math.min(20, len * 0.12);
+        midX += (-dy / len) * bend;
+        midY += (dx / len) * bend;
+      }
+      const points = `${px.toFixed(1)},${py.toFixed(1)} ${midX.toFixed(1)},${midY.toFixed(1)} ${endX.toFixed(1)},${endY.toFixed(1)}`;
+      if (points !== tetherKey) {
+        tetherKey = points;
+        if (tether) {
+          pointsSnaps.set(tether, points);
+          tether.setAttribute('points', points);
+        }
+      }
+      setPointerFocus(true, id === selectedId ? 'link' : 'select');
+    };
+
+    const refreshEdgeSnap = () => {
+      updateFocusVisual();
+    };
+
+    const applyPlaced = (placed: PlacedLabel[]) => {
+      placedLabels = placed;
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const narrow = width < 768;
+      const margin = 14;
+      for (const p of placed) {
+        const title = titles.get(p.id);
+        const intro = intros.get(p.id);
+        const line = lines.get(p.id);
+        if (!title || !intro || !line) continue;
+
+        setStyle(title, 'visibility', '');
+        setStyle(title, 'pointerEvents', '');
+        setStyle(intro, 'visibility', '');
+        setStyle(intro, 'pointerEvents', '');
+        setStyle(line, 'visibility', '');
+
+        setStyle(
+          title,
+          'transform',
+          `translate3d(${p.left.toFixed(1)}px, ${p.top.toFixed(1)}px, 0)`,
+        );
+
+        const centerY = p.top + p.height * 0.5;
+        const lineEndX = p.side > 0 ? p.left - 5 : p.left + p.width + 5;
+        const elbowX = p.point.baseX + p.side * (narrow ? 10 : 15);
+        const points = `${p.point.baseX.toFixed(1)},${p.point.baseY.toFixed(1)} ${elbowX.toFixed(1)},${centerY.toFixed(1)} ${lineEndX.toFixed(1)},${centerY.toFixed(1)}`;
+        if (pointsSnaps.get(line) !== points) {
+          pointsSnaps.set(line, points);
+          line.setAttribute('points', points);
+        }
+
+        if (!p.active) continue;
+
+        if (intro.hidden) intro.hidden = false;
+        const card = measureIntro(p.id, intro, narrow);
+        const cardWidth = card.width;
+        const cardHeight = card.height;
+        const bottomGuard = narrow ? 88 : 28;
+        let cardY = centerY + 22;
+        if (cardY + cardHeight > height - bottomGuard) cardY = centerY - 22 - cardHeight;
+        cardY = clampN(cardY, margin, height - bottomGuard - cardHeight);
+        let cardX = p.side > 0 ? p.left : p.left + p.width - cardWidth;
+        cardX = clampN(cardX, margin, width - margin - cardWidth);
+        setStyle(intro, 'transform', `translate3d(${cardX.toFixed(1)}px, ${cardY.toFixed(1)}px, 0)`);
+      }
+      refreshEdgeSnap();
+    };
+
+    const applyBeaconLayout = () => {
+      if (!isBeaconPage() || lastPoints.size === 0) return;
+      ensureDom();
+      applyPlaced(layoutLabels(lastPoints));
+    };
+
+    const applyPoints = (points: BeaconPoint[], hover: string | null) => {
+      if (!isBeaconPage()) return;
+      ensureDom();
+      hoverId = hover;
+      const next = new Map<string, BeaconPoint>();
+      for (const point of points) next.set(point.id, point);
+      lastPoints = next;
+      let complete = meta.size > 0;
+      for (const id of meta.keys()) {
+        if (!next.has(id)) {
+          complete = false;
+          continue;
+        }
+      }
+      applyPlaced(layoutLabels(next));
+      if (complete && overlay && !overlay.classList.contains('is-ready')) overlay.classList.add('is-ready');
+    };
+
+    const syncSelection = (id: string | null) => {
+      ensureDom();
+      selectedId = id && titles.has(id) ? id : null;
+      titles.forEach((title, key) => {
+        title.classList.toggle('is-active', key === selectedId);
+      });
+      intros.forEach((intro, key) => {
+        intro.hidden = key !== selectedId;
+      });
+      applyBeaconLayout();
+    };
+
+    const syncFromHash = () => {
+      if (!isBeaconPage()) return;
+      ensureDom();
+      const raw = decodeURIComponent(window.location.hash.replace(/^#/, ''));
+      const id = raw && meta.has(raw) ? raw : null;
+      emitSelect(id);
+      syncSelection(id);
+    };
+
+    window.addEventListener('observatory:select', (event) => {
+      if (!isBeaconPage()) return;
+      const detail = (event as CustomEvent<{ id?: string | null } | undefined>).detail;
+      syncSelection(detail && typeof detail.id === 'string' ? detail.id : null);
+    });
+
+    window.addEventListener('observatory:beacon-points', (event) => {
+      if (!isBeaconPage()) return;
+      const detail = (
+        event as CustomEvent<{ points?: BeaconPoint[]; hover?: string | null } | undefined>
+      ).detail;
+      applyPoints(Array.isArray(detail?.points) ? detail.points : [], detail?.hover ?? null);
+    });
+
+    window.addEventListener('observatory:beacon-open', (event) => {
+      if (!isBeaconPage()) return;
+      const detail = (event as CustomEvent<{ id?: string } | undefined>).detail;
+      const id = detail?.id;
+      if (id) openSite(meta.get(id)?.href);
+    });
+
+    window.addEventListener(
+      'pointermove',
+      (event) => {
+        if (!isBeaconPage()) return;
+        if (event.pointerType === 'touch') {
+          edgePointerActive = false;
+          pointerOverTrigger = false;
+          updateFocusVisual();
+          return;
+        }
+        edgePointerActive = true;
+        edgePointerX = event.clientX;
+        edgePointerY = event.clientY;
+        const target = event.target instanceof Element ? event.target : null;
+        pointerOverTrigger = !!target?.closest('[data-beacon-trigger], [data-beacon-intro]');
+        updateFocusVisual();
+      },
+      { passive: true },
+    );
+
+    window.addEventListener(
+      'pointerout',
+      (event) => {
+        if (event.relatedTarget) return;
+        edgePointerActive = false;
+        pointerOverTrigger = false;
+        updateFocusVisual();
+      },
+      { passive: true },
+    );
+
+    window.addEventListener(
+      'click',
+      (event) => {
+        if (!isBeaconPage() || event.button !== 0) return;
+        const target = event.target instanceof Element ? event.target : null;
+        // Shell UI (rails, nav panels, dialogs) owns its clicks: a click on the
+        // rail padding/gaps must not fall through to a beacon title underneath.
+        if (
+          target?.closest(
+            '[data-beacon-trigger], a[href], button, [role="button"], input, textarea, select, [contenteditable="true"], [data-cursor], nav, #rail, .dock, [role="dialog"], .search-scrim',
+          )
+        ) {
+          return;
+        }
+        const box = nearestLabelBox(event.clientX, event.clientY);
+        if (!box) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        clearTether();
+        setPointerFocus(false);
+        emitSelect(box.id);
+      },
+      true,
+    );
+
+    window.addEventListener('resize', () => {
+      if (!isBeaconPage() || lastPoints.size === 0) return;
+      titleMetrics.clear();
+      introMetrics.clear();
+      applyBeaconLayout();
+    });
+
+    // Web fonts settling after first paint change label widths — re-measure once.
+    try {
+      void document.fonts?.ready.then(() => {
+        titleMetrics.clear();
+        introMetrics.clear();
+        applyBeaconLayout();
+      });
+    } catch {
+      /* fonts API unavailable */
+    }
+
+    document.addEventListener('astro:page-load', () => {
+      edgePointerActive = false;
+      pointerOverTrigger = false;
+      updateFocusVisual();
+      collect();
+      lastPoints.clear();
+      hoverId = null;
+      syncFromHash();
+    });
+    window.addEventListener('hashchange', () => {
+      if (isBeaconPage()) syncFromHash();
+    });
+
+    collect();
+    syncFromHash();
+  }
+</script>
+
+<style>
+  .beacon-shell {
+    position: relative;
+    z-index: 1;
+    min-height: 100dvh;
+    pointer-events: none;
+  }
+
+  .beacon-main {
+    position: relative;
+    min-height: 100dvh;
+    outline: none;
+  }
+
+  .beacon-head {
+    position: fixed;
+    top: clamp(64px, 9vh, 96px);
+    left: clamp(88px, 7vw, 112px);
+    z-index: 3;
+    max-width: 340px;
+    pointer-events: none;
+  }
+
+  .beacon-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 320ms var(--ease-out-quart);
+  }
+
+  .beacon-overlay.is-ready {
+    opacity: 1;
+  }
+
+  .beacon-leaders {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .beacon-leader {
+    fill: none;
+    stroke: color-mix(in oklab, var(--color-ink-2) 54%, transparent);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    transition:
+      stroke 180ms var(--ease-out-quart),
+      stroke-width 180ms var(--ease-out-quart);
+  }
+
+  .beacon-leader.is-hover {
+    stroke: color-mix(in oklab, var(--color-klein-500) 72%, transparent);
+  }
+
+  .beacon-leader.is-active {
+    stroke: var(--color-klein-500);
+    stroke-width: 1.25;
+  }
+
+  .beacon-tether {
+    fill: none;
+    stroke: color-mix(in oklab, var(--color-klein-500) 92%, transparent);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-dasharray: 6 6;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+    filter: drop-shadow(0 0 4px color-mix(in oklab, var(--color-klein-500) 60%, transparent));
+    animation: beacon-tether-flow 0.7s linear infinite;
+  }
+
+  @keyframes beacon-tether-flow {
+    from {
+      stroke-dashoffset: 24;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .beacon-tether {
+      animation: none;
+    }
+  }
+
+  .beacon-title {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 4px 10px;
+    border: 0;
+    border-radius: 999px;
+    appearance: none;
+    background-color: color-mix(in oklab, var(--color-panel) 66%, transparent);
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: 0.77rem;
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    text-decoration: none;
+    cursor: pointer;
+    pointer-events: auto;
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    backdrop-filter: blur(16px) saturate(150%);
+    box-shadow: 0 5px 18px -10px color-mix(in oklab, var(--color-ink) 34%, transparent);
+    transition:
+      color 180ms var(--ease-out-quart),
+      background-color 180ms var(--ease-out-quart),
+      box-shadow 180ms var(--ease-out-quart);
+    will-change: transform;
+  }
+
+  .beacon-title__text {
+    display: inline-block;
+  }
+
+  .beacon-title__icon {
+    display: none;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .beacon-title__icon svg {
+    display: block;
+  }
+
+  .beacon-title__hint {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .beacon-title:hover,
+  .beacon-title.is-hover,
+  .beacon-title.is-active {
+    color: var(--color-klein-600);
+    background-color: color-mix(in oklab, var(--color-panel) 86%, transparent);
+    box-shadow:
+      0 0 0 1px color-mix(in oklab, var(--color-klein-500) 36%, transparent),
+      0 8px 22px -12px color-mix(in oklab, var(--color-klein-500) 45%, transparent);
+  }
+
+  /* Focused beacon: the capsule title becomes the jump icon itself. */
+  .beacon-title.is-active {
+    min-width: 26px;
+    height: 26px;
+    padding: 0 7px;
+  }
+
+  .beacon-title.is-active .beacon-title__text {
+    display: none;
+  }
+
+  .beacon-title.is-active .beacon-title__icon {
+    display: inline-flex;
+  }
+
+  .beacon-title.is-active:hover,
+  .beacon-title.is-active:focus-visible {
+    background-color: var(--color-klein-500);
+    color: var(--color-paper);
+    box-shadow:
+      0 0 0 1px color-mix(in oklab, var(--color-klein-500) 72%, transparent),
+      0 8px 22px -12px color-mix(in oklab, var(--color-klein-500) 55%, transparent);
+  }
+
+  .beacon-title:focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--color-klein-500) 72%, transparent);
+    outline-offset: 3px;
+  }
+
+  .beacon-intro {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 4;
+    display: grid;
+    gap: 6px;
+    width: min(238px, calc(100vw - 32px));
+    margin: 0;
+    padding: 13px 15px 14px;
+    border-radius: var(--radius-lg, 14px);
+    pointer-events: auto;
+    will-change: transform;
+  }
+
+  .beacon-intro[hidden] {
+    display: none;
+  }
+
+  .beacon-intro__title {
+    margin: 0;
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: 0.88rem;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .beacon-intro__text {
+    margin: 0;
+    color: var(--color-ink-2);
+    font-family: var(--font-cjk);
+    font-size: 0.74rem;
+    line-height: 1.62;
+  }
+
+  /* Phones keep the one-screen desktop map: header top-left, callouts near
+     their beacons and the floating right rail for focusing a beacon. */
+  @media (max-width: 1023px) {
+    .beacon-head {
+      top: 24px;
+      left: var(--main-pad);
+      max-width: calc(100vw - var(--main-pad) - 70px);
+    }
+  }
+
+  @media (max-width: 640px) {
+    .beacon-title {
+      padding: 3px 8px;
+      font-size: 0.72rem;
+    }
+
+    .beacon-intro {
+      gap: 4px;
+      width: min(210px, calc(100vw - 40px));
+      padding: 11px 13px 12px;
+    }
+
+    .beacon-intro__title {
+      font-size: 0.82rem;
+    }
+
+    .beacon-intro__text {
+      font-size: 0.7rem;
+      line-height: 1.56;
+    }
+  }
+</style>

@@ -1,18 +1,21 @@
 <script lang="ts">
-  import { t } from '@/i18n';
+  import { translate, type Locale } from '@/i18n';
+  import { localePath } from '@/i18n/paths';
   import EnterButton from './EnterButton.svelte';
+
+  let { locale = 'zh' }: { locale?: Locale } = $props();
 </script>
 
 <div class="hero">
   <h1 class="hero__title" id="hero-title">
     <span class="hero__display-wrap">
-      <span class="hero__display" lang="en">{t('hero.display')}</span>
+      <span class="hero__display" lang="en">{translate(locale, 'hero.display')}</span>
     </span>
-    <span class="hero__sub">{t('hero.subtitle')}</span>
+    <span class="hero__sub">{translate(locale, 'hero.subtitle')}</span>
   </h1>
 
   <div class="hero__cta">
-    <EnterButton label={t('hero.enter')} href="/articles/" />
+    <EnterButton label={translate(locale, 'hero.enter')} href={localePath(locale, '/articles/')} />
   </div>
 </div>
 

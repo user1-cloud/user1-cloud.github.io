@@ -1,15 +1,24 @@
 ---
 import TerrainPlate from './TerrainPlate.svelte';
 import { formatDate, toTerrainArticle, type Article } from '@/lib/articles';
+import { dirLabelFor, getLocaleLabels, labelFor } from '@/lib/contentLocale';
 import { recordIndexTagHref } from '@/lib/recordIndex';
+import { translate } from '@/i18n';
+import type { Locale } from '@/i18n/types';
 
 interface Props {
   articles: Article[];
   /** Prefix for list item anchor ids (must match SignalNav item ids). */
   idPrefix?: string;
+  /** Route locale — articles arrive already localized; tags/categories need the shared label table. */
+  locale?: Locale;
 }
 
-const { articles, idPrefix = 'article' } = Astro.props;
+const { articles, idPrefix = 'article', locale = 'zh' } = Astro.props;
+const labels = await getLocaleLabels();
+const tagText = (tag: string): string => labelFor(labels, locale, tag);
+const dirText = (dir: string | null): string | null =>
+  dir ? dirLabelFor(labels, locale, dir) : null;
 ---
 
 <ol class="items" data-boot-content="records" data-record-list>
@@ -21,8 +30,7 @@ const { articles, idPrefix = 'article' } = Astro.props;
           class="item__hit"
           href={article.href}
           data-cursor="signal"
-          data-cursor-label="读取"
-          data-i18n-cursor-label="signals.open"
+          data-cursor-label={translate(locale, 'signals.open')}
           aria-label={article.title}
         ></a>
         <span class="item__plate" aria-hidden="true">
@@ -35,27 +43,17 @@ const { articles, idPrefix = 'article' } = Astro.props;
             {article.dir1 || article.dir2 ? (
               <>
                 <span class="item__dot" aria-hidden="true"></span>
-                <span>{[article.dir1, article.dir2].filter(Boolean).join(' / ')}</span>
+                <span>{[dirText(article.dir1), dirText(article.dir2)].filter(Boolean).join(' / ')}</span>
               </>
             ) : null}
             <span class="item__dot" aria-hidden="true"></span>
-            <span class="num" data-i18n="records.readingTime" data-i18n-params={JSON.stringify({ minutes: article.readingMinutes })}>
-              约 {article.readingMinutes} 分钟
-            </span>
+            <span class="num">{translate(locale, 'records.readingTime', { minutes: article.readingMinutes })}</span>
           </span>
-          <span
-            class="item__title"
-            data-bilingual
-            data-zh={article.title}
-            data-en={article.titleEn}>{article.title}</span>
-          <span
-            class="item__desc"
-            data-bilingual
-            data-zh={article.description}
-            data-en={article.descriptionEn}>{article.description}</span>
+          <span class="item__title">{article.title}</span>
+          <span class="item__desc">{article.description}</span>
           <span class="item__tags">
             {article.tags.map((tag) => (
-              <a class="tag pill-chip pill-chip--action" href={recordIndexTagHref(tag)}>{tag}</a>
+              <a class="tag pill-chip pill-chip--action" href={recordIndexTagHref(tag, locale)}>{tagText(tag)}</a>
             ))}
           </span>
         </span>

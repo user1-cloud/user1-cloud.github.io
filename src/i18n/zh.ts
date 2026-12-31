@@ -108,6 +108,7 @@ export const zh = {
   'about.channelCopyPrompt': '请手动复制 {label} 号：',
   'about.channelCopyFailed': '复制失败，请手动复制号码',
   'about.copiedShort': '已复制',
+  'about.uncategorized': '未分类',
   'about.bandsEmpty': '还没有记录，频段暂空。',
 
   /* — 信标页 — */
@@ -142,6 +143,7 @@ export const zh = {
   'article.newer': '较新一篇',
   'article.older': '较早一篇',
   'article.bodyFallback': '正文',
+  'article.untranslatedNotice': '这篇记录的英文版尚未完成，以下为中文原文。',
 
   /* — Hero — */
   'hero.display': 'OBSERVATORY',
@@ -199,6 +201,8 @@ export const zh = {
   'rail.tools.theme': '昼夜',
   'rail.tools.lang': '语言',
   'rail.tools.langShort': 'EN',
+  'rail.tools.langToEn': '切换到英文',
+  'rail.tools.langToZh': '切换到中文',
   'rail.tools.search': '检索',
   'rail.tools.github': 'GitHub 仓库',
 

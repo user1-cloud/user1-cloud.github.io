@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { t } from '@/i18n';
+  import { translate, type Locale } from '@/i18n';
   import { prefersReducedMotion } from '@/lib/motion';
   import type { TerrainMeshModel } from '@/lib/signal/terrainMesh';
   import type { BeaconAnchor, BeaconFieldModel } from '@/lib/beacon/field';
@@ -27,6 +27,8 @@
   import { hydrateUi } from '@/state/ui.svelte';
 
   const DEG = Math.PI / 180;
+
+  let { locale = 'zh' }: { locale?: Locale } = $props();
 
   /** Pack multi-part meshes into one local-space vertex stream + part ids. */
   function packGpuParts(
@@ -227,17 +229,17 @@
   >('telescope');
   const canvasLabel = $derived(
     activeModelKind === 'beacon'
-      ? t('stage.beaconLabel')
+      ? translate(locale, 'stage.beaconLabel')
       : activeModelKind === 'recorder'
-        ? t('stage.recorderLabel')
+        ? translate(locale, 'stage.recorderLabel')
         : activeModelKind === 'cassette'
-          ? t('stage.cassetteLabel')
+          ? translate(locale, 'stage.cassetteLabel')
           : activeModelKind === 'calabi'
-            ? t('stage.calabiLabel')
+            ? translate(locale, 'stage.calabiLabel')
             : activeModelKind === 'theodolite'
-              ? t('stage.theodoliteLabel')
+              ? translate(locale, 'stage.theodoliteLabel')
               : activeModelKind === 'terrain'
-                ? t('stage.terrainLabel')
+                ? translate(locale, 'stage.terrainLabel')
                 : undefined,
   );
 
@@ -375,7 +377,10 @@
           // Warm the record-page recorder after the hero entrance has settled so
           // the first hover on 「进入」 doesn't pay the mesh upload mid-pointer.
           window.clearTimeout(idlePrefetchTimer);
-          idlePrefetchTimer = window.setTimeout(() => prefetchPath('/articles/'), 1100);
+          idlePrefetchTimer = window.setTimeout(
+            () => prefetchPath(locale === 'en' ? '/en/articles/' : '/articles/'),
+            1100,
+          );
         }
       }
     };

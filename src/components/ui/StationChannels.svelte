@@ -2,16 +2,15 @@
   import { onDestroy } from 'svelte';
   import Icon from './Icon.svelte';
   import type { StationChannel } from '@/content/station';
-  import { t } from '@/i18n';
-  import { ui } from '@/state/ui.svelte';
+  import { translate, type Locale } from '@/i18n';
   import { copyText, isBrowser, promptCopy } from '@/lib/platform';
   import { announce } from '@/state/actions';
 
-  let { channels }: { channels: StationChannel[] } = $props();
+  let { channels, locale = 'zh' }: { channels: StationChannel[]; locale?: Locale } = $props();
 
   /** 信道名称按当前界面语言取用，英文界面缺失时回退中文。 */
   const channelLabel = (channel: StationChannel): string =>
-    ui.locale === 'en' && channel.labelEn ? channel.labelEn : channel.label;
+    locale === 'en' && channel.labelEn ? channel.labelEn : channel.label;
 
   let copiedId = $state('');
   let timer = 0;
@@ -24,7 +23,7 @@
     if (!channel.copy) return;
     const result = await copyText(channel.copy);
     if (result === 'copied') {
-      announce(t('about.channelCopied', { label: channelLabel(channel) }));
+      announce(translate(locale, 'about.channelCopied', { label: channelLabel(channel) }));
       copiedId = channel.id;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
@@ -32,13 +31,13 @@
       }, 1800);
       return;
     }
-    promptCopy(channel.copy, t('about.channelCopyPrompt', { label: channelLabel(channel) }));
-    announce(t('about.channelCopyFailed'), { tone: 'alert', visual: true });
+    promptCopy(channel.copy, translate(locale, 'about.channelCopyPrompt', { label: channelLabel(channel) }));
+    announce(translate(locale, 'about.channelCopyFailed'), { tone: 'alert', visual: true });
   }
 </script>
 
 {#if channels.length > 0}
-  <ul class="channels" aria-label={t('about.channelsAria')}>
+  <ul class="channels" aria-label={translate(locale, 'about.channelsAria')}>
     {#each channels as channel (channel.id)}
       <li>
         {#if channel.href}
@@ -56,8 +55,8 @@
           <button
             type="button"
             class={['channel', 'pill-btn', { 'is-copied': copiedId === channel.id }]}
-            aria-label={t('about.channelCopy', { label: channelLabel(channel) })}
-            title={t('about.channelCopy', { label: channelLabel(channel) })}
+            aria-label={translate(locale, 'about.channelCopy', { label: channelLabel(channel) })}
+            title={translate(locale, 'about.channelCopy', { label: channelLabel(channel) })}
             onclick={() => copyChannel(channel)}
           >
             {#if copiedId === channel.id}
@@ -65,7 +64,7 @@
             {:else}
               <Icon name={channel.icon} size={19} />
             {/if}
-            <span class="channel__tip" aria-hidden="true">{t('about.copiedShort')}</span>
+            <span class="channel__tip" aria-hidden="true">{translate(locale, 'about.copiedShort')}</span>
           </button>
         {/if}
       </li>

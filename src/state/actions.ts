@@ -4,8 +4,8 @@
  * on top of the pure rune store in `ui.svelte.ts`.
  */
 
-import { t, applyDocumentLocale } from '@/i18n';
-import type { Locale } from '@/i18n/types';
+import { documentLocale, translate } from '@/i18n';
+import { localePath } from '@/i18n/paths';
 import { prefersReducedMotion, scrollBehavior } from '@/lib/motion';
 import {
   copyText,
@@ -55,26 +55,12 @@ export function setTheme(theme: Theme): void {
     window.clearTimeout(themeTimer);
     themeTimer = window.setTimeout(() => root.classList.remove('is-theme-switching'), 260);
   }
-  announce(t(theme === 'void' ? 'toast.theme.void' : 'toast.theme.paper'));
+  const locale = documentLocale();
+  announce(translate(locale, theme === 'void' ? 'toast.theme.void' : 'toast.theme.paper'));
 }
 
 export function toggleTheme(): void {
   setTheme(ui.theme === 'paper' ? 'void' : 'paper');
-}
-
-/* -------------------------------------------------------------------------- */
-/* Locale                                                                      */
-/* -------------------------------------------------------------------------- */
-
-export function setLocale(locale: Locale): void {
-  if (ui.locale === locale) return;
-  ui.setLocale(locale);
-  applyDocumentLocale(locale);
-  announce(t(locale === 'en' ? 'toast.locale.en' : 'toast.locale.zh'));
-}
-
-export function toggleLocale(): void {
-  setLocale(ui.locale === 'zh' ? 'en' : 'zh');
 }
 
 /* -------------------------------------------------------------------------- */
@@ -84,7 +70,12 @@ export function toggleLocale(): void {
 export function toggleDensity(): void {
   const next = ui.density === 'comfy' ? 'compact' : 'comfy';
   ui.setDensity(next);
-  announce(t(next === 'compact' ? 'toast.density.compact' : 'toast.density.comfy'));
+  announce(
+    translate(
+      documentLocale(),
+      next === 'compact' ? 'toast.density.compact' : 'toast.density.comfy',
+    ),
+  );
 }
 
 export function togglePanel(): void {
@@ -139,12 +130,13 @@ export async function copyPageLink(): Promise<boolean> {
   if (!isBrowser) return false;
   const url = window.location.href;
   const result = await copyText(url);
+  const locale = documentLocale();
   if (result === 'copied') {
-    announce(t('toast.copied'));
+    announce(translate(locale, 'toast.copied'));
     return true;
   }
-  promptCopy(url, t('panel.copyPrompt'));
-  announce(t('toast.copyFailed'), { tone: 'alert', visual: true });
+  promptCopy(url, translate(locale, 'panel.copyPrompt'));
+  announce(translate(locale, 'toast.copyFailed'), { tone: 'alert', visual: true });
   return false;
 }
 
@@ -158,7 +150,7 @@ export function goToShowcase(): void {
   const target = document.getElementById('signals') ?? document.getElementById('showcase');
   if (!target) {
     // Off the homepage (e.g. on an article page) the signal gallery lives on `/`.
-    window.location.href = '/#signals';
+    window.location.href = localePath(documentLocale(), '/#signals');
     return;
   }
 

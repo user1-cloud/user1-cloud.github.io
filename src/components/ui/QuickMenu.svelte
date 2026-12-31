@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { t } from '@/i18n';
+  let { locale = 'zh' }: { locale?: Locale } = $props();
+  function switchLocale(): void { window.location.href = switchLocalePath(window.location.pathname, window.location.search, window.location.hash); }
+  import { translate, type Locale } from '@/i18n';
+  import { switchLocalePath } from '@/i18n/paths';
   import {
     closeMenu,
     copyPageLink,
     goToTop,
     openMenu,
-    toggleLocale,
-    toggleTheme,
+      toggleTheme,
   } from '@/state/actions';
   import { ui } from '@/state/ui.svelte';
   import Icon from './Icon.svelte';
@@ -119,7 +121,7 @@
     aria-haspopup="menu"
     aria-expanded={ui.menuOpen}
     aria-controls="quick-menu"
-    aria-label={t('a11y.quickMenu')}
+    aria-label={translate(locale, 'a11y.quickMenu')}
     onclick={toggle}
     onkeydown={onTriggerKeydown}
   >
@@ -144,7 +146,7 @@
         onclick={command(copyPageLink)}
       >
         <span class="qm__icon" aria-hidden="true"><Icon name="link" size={16} stroke={1.4} /></span>
-        <span class="qm__label lbl">{t('menu.copyLink')}</span>
+        <span class="qm__label lbl">{translate(locale, 'menu.copyLink')}</span>
       </button>
 
       <button
@@ -158,7 +160,7 @@
         <span class="qm__icon" aria-hidden="true">
           <Icon name={ui.theme === 'void' ? 'sun' : 'moon'} size={16} stroke={1.4} />
         </span>
-        <span class="qm__label lbl">{t('menu.theme')}</span>
+        <span class="qm__label lbl">{translate(locale, 'menu.theme')}</span>
         <span class="qm__check" aria-hidden="true">
           {#if ui.theme === 'void'}<Icon name="check" size={14} stroke={1.6} />{/if}
         </span>
@@ -167,17 +169,17 @@
       <button
         type="button"
         role="menuitemcheckbox"
-        aria-checked={ui.locale === 'en'}
+        aria-checked={locale === 'en'}
         tabindex="-1"
         class="qm__item"
-        onclick={command(toggleLocale)}
+        onclick={command(switchLocale)}
       >
         <span class="qm__icon" aria-hidden="true">
           <Icon name="cloud" size={16} stroke={1.4} />
         </span>
-        <span class="qm__label lbl">{t('menu.lang')}</span>
+        <span class="qm__label lbl">{translate(locale, 'menu.lang')}</span>
         <span class="qm__check" aria-hidden="true">
-          {#if ui.locale === 'en'}<Icon name="check" size={14} stroke={1.6} />{/if}
+          {#if locale === 'en'}<Icon name="check" size={14} stroke={1.6} />{/if}
         </span>
       </button>
 
@@ -191,7 +193,7 @@
         <span class="qm__icon" aria-hidden="true">
           <Icon name="arrow-up" size={16} stroke={1.4} />
         </span>
-        <span class="qm__label lbl">{t('menu.top')}</span>
+        <span class="qm__label lbl">{translate(locale, 'menu.top')}</span>
       </button>
     </div>
   {/if}

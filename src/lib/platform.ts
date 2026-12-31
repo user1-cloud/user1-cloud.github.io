@@ -7,7 +7,6 @@ export const isBrowser = typeof window !== 'undefined' && typeof document !== 'u
 
 export const storageKeys = {
   theme: 'observatory:theme',
-  locale: 'observatory:locale',
   density: 'observatory:density',
   heroPlayed: 'observatory:heroPlayed',
 } as const;

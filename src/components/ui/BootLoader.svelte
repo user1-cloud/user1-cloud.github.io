@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { t } from '@/i18n';
+  import { translate, type Locale } from '@/i18n';
   import { prefersReducedMotion } from '@/lib/motion';
   import { initBoot, type BootController } from '@/lib/boot';
+
+  let { locale = 'zh' }: { locale?: Locale } = $props();
 
   let canvas = $state<HTMLCanvasElement | null>(null);
   let svgEl = $state<SVGSVGElement | null>(null);
@@ -521,7 +523,7 @@
 <div
   class="boot"
   role="progressbar"
-  aria-label={t('boot.loading')}
+  aria-label={translate(locale, 'boot.loading')}
   aria-valuemin={0}
   aria-valuemax={100}
   aria-valuenow={pct}

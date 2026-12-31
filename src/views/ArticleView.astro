@@ -1,0 +1,1695 @@
+---
+import { render } from 'astro:content';
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import '@/styles/prose.css';
+import { formatDate, formatIsoDate, toTerrainArticle, type Article } from '@/lib/articles';
+import { dirLabelFor, getLocaleLabels, labelFor } from '@/lib/contentLocale';
+import { recordIndexPath, recordIndexTagHref } from '@/lib/recordIndex';
+import { localePath } from '@/i18n/paths';
+import { translate, type MessageKey } from '@/i18n';
+
+interface Props {
+  article: Article;
+  newer: Article | null;
+  older: Article | null;
+}
+
+const { article, newer, older } = Astro.props;
+const locale = article.locale;
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(locale, key, params);
+
+const [{ Content }, labels] = await Promise.all([render(article.entry), getLocaleLabels()]);
+const terrain = toTerrainArticle(article);
+
+const published = formatDate(article.pubDate);
+const publishedIso = formatIsoDate(article.pubDate);
+const updated = article.updatedDate ? formatDate(article.updatedDate) : null;
+const updatedIso = article.updatedDate ? formatIsoDate(article.updatedDate) : null;
+const dirs = [article.dir1, article.dir2]
+  .filter((value): value is string => Boolean(value))
+  .map((dir) => dirLabelFor(labels, locale, dir));
+const category = dirs.join(' / ');
+const sectionCount = Math.max(1, article.sections.length);
+const pad2 = (value: number) => String(value).padStart(2, '0');
+const outline = (article.sections.length > 0 ? article.sections : [{ heading: '', text: '' }]).map(
+  (section, index) => {
+    const fallback =
+      article.sections.length === 0
+        ? tr('article.bodyFallback')
+        : tr('article.sectionFallback', { n: index + 1 });
+    return {
+      id: `section-${index + 1}`,
+      href: `#section-${index + 1}`,
+      label: section.heading || fallback,
+      weight: Math.max(0.32, 1 - index * 0.16),
+    };
+  },
+);
+const pageTitle = `${article.title} · ${tr('meta.siteName')}`;
+---
+
+<BaseLayout
+  locale={locale}
+  title={pageTitle}
+  description={article.description}
+  stage={{ kind: 'article', article: terrain }}
+  nav={{
+    items: outline,
+    labelKey: 'article.tocLabel',
+    captionKey: 'nav.caption',
+    display: 'title',
+    spy: true,
+    scroller: '[data-article-reader]',
+  }}
+>
+  <div class="reader-shell">
+    <main id="main" tabindex="-1" class="reader">
+      <div class="article-scroll" data-article-reader data-reader-scroll>
+        <div class="reader-flow" data-reader-flow>
+        <section class="reader-hero" data-reader-hero aria-label={tr('article.coverAria')}>
+          <div class="reader-hero__inner">
+            <a class="post__back" href={localePath(locale, '/articles/archive/')}>
+              <span aria-hidden="true">←</span>
+              <span>{tr('article.back')}</span>
+            </a>
+
+            <p class="post__eyebrow eyebrow">
+              {category ? (
+                <>
+                  <span>{category}</span>
+                  <span class="post__dot" aria-hidden="true"></span>
+                </>
+              ) : null}
+              <span class="num">{published}</span>
+            </p>
+
+            <h1 class="post__title" data-switch="page-title">{article.title}</h1>
+
+            <p class="post__lead">{article.description}</p>
+
+            {article.heroImage ? (
+              <figure class="post__cover">
+                <img src={article.heroImage} alt="" loading="lazy" decoding="async" />
+              </figure>
+            ) : null}
+
+            {article.tags.length > 0 ? (
+              <ul class="post__tags" aria-label={tr('article.tagsAria')}>
+                {article.tags.map((tag) => (
+                  <li>
+                    <a class="tag pill-chip pill-chip--action" href={recordIndexTagHref(tag, locale)}>{labelFor(labels, locale, tag)}</a>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            <dl class="post__meta">
+              <div>
+                <dt class="eyebrow">{tr('article.metaPublished')}</dt>
+                <dd class="num"><time datetime={publishedIso}>{published}</time></dd>
+              </div>
+              {updated && updatedIso ? (
+                <div>
+                  <dt class="eyebrow">{tr('article.metaUpdated')}</dt>
+                  <dd class="num"><time datetime={updatedIso}>{updated}</time></dd>
+                </div>
+              ) : null}
+              <div>
+                <dt class="eyebrow">{tr('article.metaReading')}</dt>
+                <dd class="num">{tr('article.readingTime', { minutes: article.readingMinutes })}</dd>
+              </div>
+              <div>
+                <dt class="eyebrow">{tr('article.metaSections')}</dt>
+                <dd class="num">{tr('article.sectionCount', { count: sectionCount })}</dd>
+              </div>
+            </dl>
+
+            <a class="reader-cue" href="#section-1" data-reader-next>
+              <span class="reader-cue__track" aria-hidden="true">
+                <span class="reader-cue__pulse"></span>
+              </span>
+              <span class="reader-cue__text">{tr('article.cue')}</span>
+              <span class="reader-cue__meta eyebrow num">{tr('article.cueSections', { count: sectionCount })}</span>
+            </a>
+          </div>
+        </section>
+
+        <div class="reader-body" data-reader-body>
+          <article class="body-panel" data-glass="body" data-reader-panel>
+            <header class="body-panel__bar">
+              <span class="body-panel__label eyebrow">{tr('article.bodyLabel')}</span>
+              <span class="body-panel__count num">{tr('article.bodyCount', { count: pad2(sectionCount) })}</span>
+            </header>
+            {!article.translated ? (
+              <p class="post__notice" role="note">{tr('article.untranslatedNotice')}</p>
+            ) : null}
+            <div class="body-slide prose" data-reader-source>
+              <Content />
+            </div>
+            <footer class="body-panel__foot">
+              <nav class="post__pager" aria-label={tr('article.pagerAria')}>
+                {newer ? (
+                  <a class="pager pager--prev" href={newer.href}>
+                    <span class="pager__dir eyebrow"><span aria-hidden="true">←</span> <span>{tr('article.newer')}</span></span>
+                    <span class="pager__title">{newer.title}</span>
+                  </a>
+                ) : (
+                  <span class="pager pager--empty" aria-hidden="true"></span>
+                )}
+
+                {older ? (
+                  <a class="pager pager--next" href={older.href}>
+                    <span class="pager__dir eyebrow"><span>{tr('article.older')}</span> <span aria-hidden="true">→</span></span>
+                    <span class="pager__title">{older.title}</span>
+                  </a>
+                ) : (
+                  <span class="pager pager--empty" aria-hidden="true"></span>
+                )}
+              </nav>
+            </footer>
+          </article>
+        </div>
+
+        <p class="sr-only" aria-live="polite" data-reader-live></p>
+        </div>
+      </div>
+    </main>
+  </div>
+</BaseLayout>
+
+<script>
+    import Lenis from 'lenis';
+    import { readHashId, writeHash } from '@/lib/hashNav';
+    import { zh } from '@/i18n/zh';
+    import { en } from '@/i18n/en';
+    import type { MessageKey } from '@/i18n/zh';
+
+    type ReaderLocale = 'zh' | 'en';
+    const currentLocale = (): ReaderLocale =>
+      document.documentElement.lang.toLowerCase().startsWith('en') ? 'en' : 'zh';
+    const tr = (
+      locale: ReaderLocale,
+      key: MessageKey,
+      params?: Record<string, string | number>,
+    ): string => {
+      const table: Record<MessageKey, string> =
+        locale === 'en' ? en : (zh as unknown as Record<MessageKey, string>);
+      const template = table[key];
+      if (!params) return template;
+      return template.replace(/\{(\w+)\}/g, (_match, name: string) =>
+        name in params ? String(params[name]) : `{${name}}`,
+      );
+    };
+
+    function initArticleReader() {
+      const reader = document.querySelector('[data-article-reader]') as HTMLElement | null;
+      if (!reader || reader.dataset.readerReady === '1') return;
+
+      const flow = reader.querySelector('[data-reader-flow]') as HTMLElement | null;
+      const bodyHost = reader.querySelector('[data-reader-body]') as HTMLElement | null;
+      const source = reader.querySelector('[data-reader-source]') as HTMLElement | null;
+      const panel = reader.querySelector('[data-reader-panel]') as HTMLElement | null;
+      if (!flow || !bodyHost || !source || !panel) return;
+
+      const initialLocale = currentLocale();
+
+      // One continuous body card: each `##` heading is a scroll target for the
+      // title sidebar and the in-card tick bar.
+      const headings = Array.from(source.querySelectorAll<HTMLHeadingElement>('h2'));
+      headings.forEach((heading, index) => {
+        heading.id = `section-${index + 1}`;
+      });
+      if (headings.length === 0) panel.id = 'section-1';
+
+      const pad2 = (value: number) => String(value).padStart(2, '0');
+      const bar = panel.querySelector<HTMLElement>('.body-panel__bar');
+      const count = panel.querySelector<HTMLElement>('.body-panel__count');
+      const updateCount = (locale: ReaderLocale) => {
+        if (!count) return;
+        const value = pad2(Math.max(1, headings.length));
+        count.textContent = tr(locale, 'article.bodyCount', { count: value });
+        count.dataset.i18nParams = JSON.stringify({ count: value });
+      };
+      updateCount(initialLocale);
+
+      const tickButtons: HTMLButtonElement[] = [];
+      let ticks: HTMLElement | null = null;
+      if (bar && headings.length > 1) {
+        const ticksEl = document.createElement('span');
+        ticks = ticksEl;
+        ticksEl.className = 'body-panel__ticks';
+        ticksEl.setAttribute('role', 'group');
+        ticksEl.setAttribute('aria-label', tr(initialLocale, 'article.sectionJumpAria'));
+
+        headings.forEach((heading, index) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'body-tick';
+          button.dataset.readerGoto = String(index + 1);
+          const fallback = tr(initialLocale, 'article.sectionFallback', { n: index + 1 });
+          const title = (heading.textContent ?? '').trim() || fallback;
+          button.setAttribute('aria-label', tr(initialLocale, 'article.sectionAria', { n: index + 1, title }));
+          button.title = title;
+          ticksEl.appendChild(button);
+          tickButtons.push(button);
+        });
+
+        if (count) bar.insertBefore(ticksEl, count);
+        else bar.appendChild(ticksEl);
+      }
+
+      reader.scrollTop = 0;
+
+      const topInFlow = (element: Element) =>
+        element.getBoundingClientRect().top - flow.getBoundingClientRect().top;
+      const bodyTop = () => topInFlow(bodyHost);
+
+      const easeMagnet = (t: number) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const easeSoft = (t: number) => 1 - Math.pow(1 - t, 3);
+
+      const lenis = new Lenis({
+        wrapper: reader,
+        content: flow,
+        eventsTarget: reader,
+        autoRaf: true,
+        smoothWheel: true,
+        smoothKeyboard: false,
+        syncTouch: false,
+        anchors: false,
+        autoToggle: false,
+        allowNestedScroll: false,
+        lerp: 0.085,
+        wheelMultiplier: 0.95,
+        respectReducedMotion: true,
+      });
+
+      const syncLenisToDom = () => {
+        // Any external scroll takes over from a running crossing, cushion, or return glide.
+        cancelCrossing();
+        cancelCushion();
+        lenis.reset();
+        mode = reader.scrollTop >= bodyTop() - 0.5 ? 'body' : 'hero';
+      };
+
+      // ── Magnetic crossing (cover → body) ────────────────────────────────
+      // The magnet keeps its ease-in/out carriage from the cover to the body
+      // top. Downward wheel/touch movement arriving during the glide is not
+      // swallowed: it feeds a Lenis-like stream layer riding on top of the
+      // carriage, so the glide's speed eases into the reader's own scrolling
+      // speed instead of dying at the seam. On arrival the remaining velocity
+      // is handed to Lenis, which carries it on and lets it decay gradually —
+      // a dead stop only happens when the reader actually stopped feeding
+      // input (a discrete nudge), which is the magnet's normal landing.
+      const WHEEL_MULT = 0.95;
+      const STREAM_K = 0.085 * 60; // Lenis damping: px/s per px of remaining stream lead
+      const STREAM_SERVO = 10; // 1/s — how quickly stream speed blends toward its target
+      const MAX_STREAM_SPEED = 3600; // px/s cap for the stream layer
+      const CROSS_DURATION = 1.05; // s for a full-viewport crossing (scales with distance)
+      const CROSS_MIN_DURATION = 0.4;
+      const MAGNET_RATE = (t: number) =>
+        t < 0.5 ? 12 * t * t : 12 * (1 - t) * (1 - t); // easeInOutCubic derivative
+      const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      // Boundary states between the title cover and the article body:
+      // - hero: the cover owns the viewport; downward input starts the crossing.
+      // - body: the article scrolls freely through Lenis; upward input that would
+      //   run past the article's top edge loads the elastic cushion instead.
+      // - cushion: the elastic band at the article top is stretched or relaxing.
+      // - returning: the deliberate release gliding back to the cover. Unlocked:
+      //   scrolling down mid-flight takes over and glides straight back in.
+      type Mode = 'hero' | 'body' | 'cushion' | 'returning';
+      let mode: Mode = 'hero';
+      let lastInputAt = -Infinity; // timestamp of the last wheel / key / touch input
+
+      const wheelPixels = (event: WheelEvent) => {
+        const scale =
+          event.deltaMode === 1 ? 100 / 6 : event.deltaMode === 2 ? window.innerHeight : 1;
+        return event.deltaY * scale * WHEEL_MULT;
+      };
+      const atRestAtTop = () => {
+        const body = bodyTop();
+        return Math.abs(reader.scrollTop - body) < 2.5 && Math.abs(lenis.targetScroll - body) < 2.5;
+      };
+
+      type Crossing = {
+        from: number;
+        to: number;
+        dist: number;
+        duration: number;
+        elapsed: number;
+        // Stream layer: the reader's own downward input, damped like Lenis.
+        streamPos: number;
+        streamVel: number;
+        streamTarget: number;
+        raf: number;
+        last: number;
+      };
+      let crossing: Crossing | null = null;
+
+      const cancelCrossing = () => {
+        if (!crossing) return;
+        window.cancelAnimationFrame(crossing.raf);
+        crossing = null;
+        lenis.unlock();
+        lenis.reset();
+      };
+      const cancelCushion = () => {
+        if (!cushion) return;
+        window.cancelAnimationFrame(cushion.raf);
+        cushion = null;
+      };
+
+      const feedStream = (px: number) => {
+        if (!crossing || px <= 0) return;
+        crossing.streamTarget += px;
+      };
+
+      const stepCrossing = (now: number) => {
+        const c = crossing;
+        if (!c) return;
+        const dt = Math.min(0.05, Math.max(0.001, (now - c.last) / 1000));
+        c.last = now;
+        c.elapsed += dt;
+
+        // Carriage: the original easeInOutCubic magnet from cover to body top.
+        const s = Math.min(1, c.elapsed / c.duration);
+        const yMagnet = c.from + c.dist * easeMagnet(s);
+        const vMagnet = (c.dist / c.duration) * MAGNET_RATE(s);
+
+        // Stream: target speed from the wheel/touch lead, blended so velocity
+        // changes stay gradual rather than stepping per input event.
+        const vStreamTarget = Math.min(
+          MAX_STREAM_SPEED,
+          Math.max(0, (c.streamTarget - c.streamPos) * STREAM_K),
+        );
+        c.streamVel += (vStreamTarget - c.streamVel) * (1 - Math.exp(-dt * STREAM_SERVO));
+        c.streamPos += c.streamVel * dt;
+
+        const y = Math.min(lenis.limit, yMagnet + c.streamPos);
+
+        if (s >= 1 || y >= c.to) {
+          // Arrived at the body: hand the arrival velocity to Lenis so the
+          // scroll continues at the speed it got here with and eases out.
+          const velocity = Math.max(0, vMagnet + c.streamVel);
+          crossing = null;
+          lenis.unlock();
+          reader.scrollTop = y;
+          lenis.reset();
+          mode = 'body';
+          const lead = velocity / STREAM_K;
+          if (lead > 2) {
+            lenis.scrollTo(Math.min(lenis.limit, y + lead), { lerp: 0.085, force: true });
+          }
+          return;
+        }
+
+        reader.scrollTop = y;
+        c.raf = window.requestAnimationFrame(stepCrossing);
+      };
+
+      const startCrossing = () => {
+        if (crossing) return;
+        syncLenisToDom();
+        const from = reader.scrollTop;
+        const to = bodyTop();
+        if (to - from <= 1) return;
+        if (REDUCED_MOTION.matches) {
+          reader.scrollTop = to;
+          syncLenisToDom();
+          return;
+        }
+        // Native scrolling drives the position while the crossing runs; Lenis
+        // follows those scroll events and stays out of wheel/touch input.
+        lenis.reset();
+        lenis.lock();
+        const dist = to - from;
+        crossing = {
+          from,
+          to,
+          dist,
+          duration: Math.max(CROSS_MIN_DURATION, CROSS_DURATION * (dist / Math.max(1, to))),
+          elapsed: 0,
+          streamPos: 0,
+          streamVel: 0,
+          streamTarget: 0,
+          raf: 0,
+          last: performance.now(),
+        };
+        crossing.raf = window.requestAnimationFrame(stepCrossing);
+      };
+      const enterBody = () => startCrossing();
+
+      // ── Elastic catch at the article top (兜住) ─────────────────────────
+      // Scrolling up to the top of the article no longer drags the reader back
+      // to the cover. The top edge is an elastic net: surplus upward input
+      // stretches it with rising resistance (a spring carries the incoming
+      // velocity, so momentum running into the edge gets a real bounce), and on
+      // release the band springs back to the article top. Only a deliberate
+      // pull that *starts from rest at the top* and loads the band past the
+      // commit threshold lets go: the band then hands over to an unlocked glide
+      // back to the cover, which scrolling down can take over at any moment.
+      // Continuous scrolling that merely runs into the edge is always caught
+      // and bounced back — it never commits on its own.
+      const CUSHION_SOFT_RATIO = 0.85; // saturation softness, relative to max stretch
+      const CUSHION_COMMIT_LOAD = 3.5; // commit load in multiples of softness (≈ 97 % stretched)
+      const CUSHION_OMEGA = 18; // spring stiffness, rad/s
+      const CUSHION_ZETA = 0.72; // damping ratio — slightly under-damped, a soft rebound
+      const CUSHION_IDLE_MS = 140; // wheel/keyboard stream counts as released after this gap
+      const REST_GAP_MS = 220; // input quiet period that starts a fresh, deliberate gesture
+
+      type Cushion = {
+        stretch: number; // px above bodyTop (negative: still approaching from inside the article)
+        vel: number; // px/s, positive = moving toward the cover
+        pull: number; // signed raw pull accumulated beyond the boundary
+        armed: boolean; // gesture began from rest at the article top → may commit to cover
+        held: boolean; // a finger is currently driving the band
+        releasing: boolean; // released: target 0 → spring back to the article top
+        lastInputAt: number;
+        last: number;
+        raf: number;
+      };
+      let cushion: Cushion | null = null;
+
+      const cushionMax = () => Math.max(96, Math.min(176, window.innerHeight * 0.16));
+      const cushionCommitLoad = () => cushionMax() * CUSHION_SOFT_RATIO * CUSHION_COMMIT_LOAD;
+      const cushionTarget = (pull: number, max: number) => {
+        if (pull <= 0) return pull; // 1:1 back into the article (finger pulled back past rest)
+        const soft = max * CUSHION_SOFT_RATIO;
+        return max * (1 - Math.exp(-pull / soft));
+      };
+
+      const finishCushion = () => {
+        cancelCushion();
+        reader.scrollTop = Math.max(0, Math.min(lenis.limit, bodyTop()));
+        lenis.reset();
+        mode = 'body';
+      };
+
+      const handCushionToArticle = () => {
+        const c = cushion;
+        if (!c) return;
+        cancelCushion();
+        const current = reader.scrollTop;
+        lenis.reset();
+        mode = 'body';
+        const momentum = Math.max(0, -c.vel); // px/s heading back down the article
+        if (momentum > 40) {
+          lenis.scrollTo(Math.min(lenis.limit, current + momentum / STREAM_K), {
+            lerp: 0.085,
+            force: true,
+          });
+        }
+      };
+
+      const releaseCushionDown = (amount: number) => {
+        if (!cushion) return;
+        cancelCushion();
+        lenis.reset();
+        mode = 'body';
+        lenis.scrollTo(Math.min(lenis.limit, lenis.targetScroll + amount), {
+          programmatic: false,
+          lerp: 0.085,
+          force: true,
+        });
+      };
+
+      const cushionCommit = () => {
+        const c = cushion;
+        if (!c) return;
+        cancelCushion();
+        reader.scrollTop = Math.max(0, Math.min(lenis.limit, bodyTop() - c.stretch));
+        backToHero();
+      };
+
+      const decideCushionRelease = (): boolean => {
+        const c = cushion;
+        if (!c) return false;
+        if (c.pull < 0) {
+          handCushionToArticle();
+          return true;
+        }
+        if (c.armed && c.pull >= cushionCommitLoad()) {
+          cushionCommit();
+          return true;
+        }
+        c.releasing = true;
+        return false;
+      };
+
+      const stepCushion = (now: number) => {
+        const c = cushion;
+        if (!c) return;
+        const dt = Math.min(0.05, Math.max(0.001, (now - c.last) / 1000));
+        c.last = now;
+
+        if (!c.releasing && !c.held && now - c.lastInputAt >= CUSHION_IDLE_MS) {
+          if (decideCushionRelease()) return;
+        }
+
+        const max = cushionMax();
+        const body = bodyTop();
+        const target = c.releasing ? 0 : cushionTarget(c.pull, max);
+
+        if (REDUCED_MOTION.matches) {
+          c.stretch = 0;
+          c.vel = 0;
+        } else {
+          const k = CUSHION_OMEGA * CUSHION_OMEGA;
+          const damp = 2 * CUSHION_ZETA * CUSHION_OMEGA;
+          const floor = body - lenis.limit;
+          let { stretch, vel } = c;
+          let remaining = dt;
+          while (remaining > 0) {
+            const h = Math.min(remaining, 1 / 240);
+            remaining -= h;
+            const acc = (target - stretch) * k - vel * damp;
+            vel += acc * h;
+            stretch += vel * h;
+            if (stretch > max) {
+              stretch = max;
+              if (vel > 0) vel = -vel * 0.22; // the net gives a touch of bounce, never breaks
+            }
+            if (stretch < floor) {
+              stretch = floor;
+              if (vel < 0) vel = 0;
+            }
+          }
+          c.stretch = stretch;
+          c.vel = vel;
+        }
+
+        if (c.releasing && Math.abs(c.stretch) < 0.6 && Math.abs(c.vel) < 16) {
+          finishCushion();
+          return;
+        }
+
+        const y = Math.max(0, Math.min(lenis.limit, body - c.stretch));
+        if (Math.abs(reader.scrollTop - y) > 0.01) reader.scrollTop = y;
+        c.raf = window.requestAnimationFrame(stepCushion);
+      };
+
+      const enterCushion = (armed: boolean, held: boolean) => {
+        if (cushion || crossing) return;
+        const now = performance.now();
+        const y = reader.scrollTop;
+        const body = bodyTop();
+        const incoming = Math.max(0, -lenis.velocity) * 60; // px/s toward the cover
+        lenis.reset();
+        mode = 'cushion';
+        cushion = {
+          stretch: body - y,
+          vel: REDUCED_MOTION.matches ? 0 : incoming,
+          pull: 0,
+          armed,
+          held,
+          releasing: false,
+          lastInputAt: now,
+          last: now,
+          raf: 0,
+        };
+        cushion.raf = window.requestAnimationFrame(stepCushion);
+      };
+
+      const feedCushion = (amount: number) => {
+        if (!cushion || amount === 0) return;
+        cushion.pull += amount;
+        cushion.lastInputAt = performance.now();
+        cushion.releasing = false;
+      };
+
+      const backToHero = () => {
+        cancelCrossing();
+        cancelCushion();
+        const from = reader.scrollTop;
+        lenis.reset();
+        if (from <= 0.5) {
+          mode = 'hero';
+          return;
+        }
+        mode = 'returning';
+        const body = Math.max(1, bodyTop());
+        const duration = Math.max(0.45, 1.05 * Math.min(1, from / body));
+        lenis.scrollTo(0, {
+          duration,
+          easing: easeMagnet,
+          force: true,
+          onComplete: () => {
+            if (mode === 'returning') mode = 'hero';
+          },
+        });
+      };
+      const scrollToElement = (element: HTMLElement) => {
+        syncLenisToDom();
+        mode = 'body';
+        lenis.scrollTo(element, {
+          duration: 0.95,
+          easing: easeMagnet,
+          lock: true,
+          force: true,
+        });
+      };
+      const jumpToElement = (element: HTMLElement) => {
+        syncLenisToDom();
+        lenis.scrollTo(element, { immediate: true, force: true });
+        mode = reader.scrollTop >= bodyTop() - 0.5 ? 'body' : 'hero';
+        updateScrollState();
+      };
+      const applyLocationHash = (smooth: boolean) => {
+        const id = readHashId();
+        if (!id) {
+          if (smooth) backToHero();
+          return;
+        }
+        const target = document.getElementById(id);
+        if (!target || !reader.contains(target)) return;
+        if (smooth) scrollToElement(target);
+        else jumpToElement(target);
+      };
+
+      const controller = new AbortController();
+      const { signal } = controller;
+      let hudFrame = 0;
+      const clearReadingMode = () => document.documentElement.classList.remove('reader-body');
+
+      const syncReaderLocale = () => {
+        const locale = currentLocale();
+        updateCount(locale);
+        if (!ticks) return;
+        ticks.setAttribute('aria-label', tr(locale, 'article.sectionJumpAria'));
+        tickButtons.forEach((button, index) => {
+          const heading = headings[index];
+          const fallback = tr(locale, 'article.sectionFallback', { n: index + 1 });
+          const title = (heading?.textContent ?? '').trim() || fallback;
+          button.setAttribute('aria-label', tr(locale, 'article.sectionAria', { n: index + 1, title }));
+          button.title = title;
+        });
+      };
+      const localeObserver = new MutationObserver(syncReaderLocale);
+      localeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+
+      signal.addEventListener('abort', () => {
+        localeObserver.disconnect();
+        clearReadingMode();
+        cancelCrossing();
+        cancelCushion();
+        lenis.destroy();
+        if (hudFrame) window.cancelAnimationFrame(hudFrame);
+      });
+
+      document.addEventListener(
+        'astro:before-swap',
+        () => {
+          controller.abort();
+        },
+        { once: true },
+      );
+
+      reader.addEventListener(
+        'click',
+        (event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          if (!target) return;
+
+          const goto = target.closest('[data-reader-goto]') as HTMLElement | null;
+          if (goto) {
+            event.preventDefault();
+            event.stopPropagation();
+            const next = Number(goto.dataset.readerGoto ?? '0');
+            const heading = headings[next - 1];
+            if (heading) {
+              writeHash(heading.id);
+              scrollToElement(heading);
+            }
+            return;
+          }
+
+          const nextLink = target.closest('[data-reader-next]');
+          if (nextLink) {
+            event.preventDefault();
+            event.stopPropagation();
+            enterBody();
+          }
+        },
+        { signal },
+      );
+
+      // Section-title sidebar (mounted by the shared layout): glide the reader
+      // to the chosen heading. Delegated on `document` because the rail is no
+      // longer a descendant of `.reader-shell`. Must run in the capture phase:
+      // Astro's ClientRouter also listens for anchor clicks on `document`
+      // (bubble) and would otherwise treat `#section-N` as an intra-page
+      // navigation and assign `location.href`, letting the browser jump the
+      // nested reader to the heading instantly before Lenis can animate it.
+      // We only prevent the default action (no stopPropagation) so the shared
+      // rail's own click handler still closes its mobile panel.
+      document.addEventListener(
+        'click',
+        (event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          const link = target?.closest('.signal-nav__item') as HTMLAnchorElement | null;
+          if (!link) return;
+          const href = link.getAttribute('href') ?? '';
+          if (!href.startsWith('#section-')) return;
+          const element = document.getElementById(decodeURIComponent(href.slice(1)));
+          if (!element || !reader.contains(element)) return;
+          event.preventDefault();
+          writeHash(element.id);
+          scrollToElement(element);
+        },
+        { signal, capture: true },
+      );
+
+      // Mirror browser history / manual hash changes onto the reader scroller.
+      window.addEventListener(
+        'hashchange',
+        () => {
+          applyLocationHash(true);
+        },
+        { signal },
+      );
+
+      // Boundary input routing. Downward input in the cover starts the magnet
+      // crossing; downward input during the crossing feeds its stream layer
+      // (see stepCrossing). In the article, upward input runs through plain
+      // Lenis until it would pass the article's top edge — the surplus then
+      // loads the elastic cushion instead of dragging the reader to the cover.
+      reader.addEventListener(
+        'wheel',
+        (event) => {
+          if (event.ctrlKey) return;
+          const delta = wheelPixels(event);
+
+          if (crossing) {
+            if (delta > 0) {
+              if (event.cancelable) event.preventDefault();
+              event.stopImmediatePropagation();
+              feedStream(delta);
+              lastInputAt = performance.now();
+              return;
+            }
+            if (delta === 0) return;
+            // Reversing upward hands control back to the normal rules.
+            cancelCrossing();
+            mode = 'hero';
+          }
+
+          if (mode === 'cushion') {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            if (delta < 0) feedCushion(-delta);
+            else if (delta > 0) releaseCushionDown(delta);
+            lastInputAt = performance.now();
+            return;
+          }
+
+          if (mode === 'returning') {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            lastInputAt = performance.now();
+            if (delta > 0) {
+              // Scrolling down mid-flight takes over: glide straight back into the article.
+              lenis.reset();
+              mode = 'hero';
+              enterBody();
+            }
+            return;
+          }
+
+          if (lenis.isLocked) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+          }
+
+          const top = reader.scrollTop;
+          const body = bodyTop();
+          if (mode === 'hero' && top >= body - 0.5) mode = 'body';
+
+          if (mode === 'body') {
+            if (delta >= 0) {
+              lastInputAt = performance.now();
+              return; // downward scrolling inside the article is plain Lenis
+            }
+            const amount = -delta;
+            const remaining = lenis.targetScroll - body;
+            if (remaining - amount < -0.5) {
+              // This notch would carry the reader above the article's top edge:
+              // the surplus loads the elastic cushion.
+              if (event.cancelable) event.preventDefault();
+              event.stopImmediatePropagation();
+              const armed = performance.now() - lastInputAt > REST_GAP_MS && atRestAtTop();
+              enterCushion(armed, false);
+              feedCushion(amount - Math.max(0, remaining));
+            }
+            lastInputAt = performance.now();
+            return;
+          }
+
+          // hero
+          if (delta > 0) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            lastInputAt = performance.now();
+            enterBody();
+            return;
+          }
+          if (delta < 0) {
+            lastInputAt = performance.now();
+            if (top > 2) {
+              if (event.cancelable) event.preventDefault();
+              event.stopImmediatePropagation();
+              backToHero();
+            }
+          }
+        },
+        { passive: false, capture: true, signal },
+      );
+
+      let touchStartY: number | null = null;
+      let touchStartX = 0;
+      let touchLastY = 0;
+      let touchLocked = false;
+      let touchActive = false;
+      let touchStartedAtTop = false;
+
+      reader.addEventListener(
+        'touchstart',
+        (event) => {
+          touchLocked = false;
+          touchStartY = null;
+          touchActive = event.touches.length > 0;
+          const now = performance.now();
+          touchStartedAtTop = now - lastInputAt > REST_GAP_MS && atRestAtTop();
+          lastInputAt = now;
+          if (cushion && touchActive) {
+            cushion.held = true;
+            cushion.lastInputAt = now;
+          }
+          if (event.touches.length !== 1) return;
+          if (lenis.isLocked && !crossing) return;
+          const touch = event.touches[0]!;
+          touchStartY = touch.clientY;
+          touchLastY = touch.clientY;
+          touchStartX = touch.clientX;
+        },
+        { passive: true, signal },
+      );
+
+      reader.addEventListener(
+        'touchmove',
+        (event) => {
+          // A drag that keeps going during the crossing feeds its movement into
+          // the stream layer, so the glide picks up the finger's own speed.
+          if (crossing) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            if (touchStartY === null || event.touches.length !== 1) return;
+            const touch = event.touches[0]!;
+            const dy = touchStartY - touch.clientY;
+            const step = touchLastY - touch.clientY;
+            touchLastY = touch.clientY;
+            if (step > 0) feedStream(step);
+            else if (dy <= -12) {
+              // Pulling back up cancels the crossing and returns to the cover.
+              cancelCrossing();
+              touchLocked = true;
+              backToHero();
+            }
+            return;
+          }
+
+          // Elastic band: the finger drives the pull directly (down = load the
+          // band toward the cover, up = let it back / scroll into the article).
+          if (mode === 'cushion' && cushion) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            if (touchStartY === null || event.touches.length !== 1) return;
+            const touch = event.touches[0]!;
+            const step = touch.clientY - touchLastY;
+            touchLastY = touch.clientY;
+            if (step !== 0) {
+              cushion.held = true;
+              feedCushion(step);
+            }
+            return;
+          }
+
+          // Returning to the cover: pulling the finger up takes over and hands
+          // the scroll straight back to the article.
+          if (mode === 'returning') {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            if (touchStartY === null || event.touches.length !== 1) return;
+            const touch = event.touches[0]!;
+            if (touchStartY - touch.clientY > 12) {
+              lenis.reset();
+              mode = 'hero';
+              touchLocked = true;
+              enterBody();
+            }
+            return;
+          }
+
+          if (touchLocked || lenis.isLocked) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+          }
+          if (touchStartY === null || event.touches.length !== 1) return;
+          const body = bodyTop();
+          if (mode === 'hero' && reader.scrollTop >= body - 0.5) mode = 'body';
+
+          const touch = event.touches[0]!;
+          const dy = touchStartY - touch.clientY;
+          const dx = Math.abs(touch.clientX - touchStartX);
+          if (Math.abs(dy) < Math.abs(dx)) return;
+
+          // Cover region: the magnet stays in charge on touch. Prevent the
+          // native pan (and Lenis's own touch handler) from the very first move
+          // so the glide keeps control of the boundary.
+          if (mode === 'hero') {
+            if (dy > 0) {
+              if (event.cancelable) event.preventDefault();
+              event.stopImmediatePropagation();
+              if (dy >= 10 && !touchLocked) {
+                touchLocked = true;
+                enterBody();
+              }
+              return;
+            }
+            if (dy < 0 && reader.scrollTop > 2) {
+              if (event.cancelable) event.preventDefault();
+              event.stopImmediatePropagation();
+              if (dy <= -10 && !touchLocked) {
+                touchLocked = true;
+                backToHero();
+              }
+            }
+            return;
+          }
+
+          // Article: native touch scrolling runs freely; the elastic cushion
+          // takes over the moment the article is at its top and the finger
+          // keeps pulling toward the cover.
+          const top = reader.scrollTop;
+          if (dy < 0 && top <= body + 0.5) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            const step = touchLastY - touch.clientY;
+            touchLastY = touch.clientY;
+            enterCushion(touchStartedAtTop, true);
+            feedCushion(step > 0 ? step : 0);
+            lastInputAt = performance.now();
+            return;
+          }
+          touchLastY = touch.clientY;
+          lastInputAt = performance.now();
+        },
+        { passive: false, capture: true, signal },
+      );
+
+      const endTouch = () => {
+        touchStartY = null;
+        touchLocked = false;
+        touchActive = false;
+        if (cushion && cushion.held) {
+          cushion.held = false;
+          cushion.lastInputAt = performance.now();
+          decideCushionRelease();
+        }
+      };
+      reader.addEventListener('touchend', endTouch, { passive: true, signal });
+      reader.addEventListener('touchcancel', endTouch, { passive: true, signal });
+
+      window.addEventListener(
+        'keydown',
+        (event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+          const target = event.target as HTMLElement | null;
+          if (target && !reader.contains(target) && target !== document.body) return;
+          const tag = target?.tagName ?? '';
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+          const key = event.key;
+          const isSpace = key === ' ' && tag !== 'BUTTON' && tag !== 'A';
+          const isDown = key === 'ArrowDown' || key === 'PageDown' || (isSpace && !event.shiftKey);
+          const isUp = key === 'ArrowUp' || key === 'PageUp' || (isSpace && event.shiftKey);
+          const isHome = key === 'Home';
+          const isEnd = key === 'End';
+          if (!isDown && !isUp && !isHome && !isEnd) return;
+
+          event.preventDefault();
+          const now = performance.now();
+          const freshGesture = now - lastInputAt > REST_GAP_MS;
+          lastInputAt = now;
+          const step =
+            key === 'ArrowUp' || key === 'ArrowDown'
+              ? Math.min(160, reader.clientHeight * 0.16)
+              : reader.clientHeight * 0.82;
+
+          if (isHome) {
+            backToHero();
+            return;
+          }
+          if (isEnd) {
+            cancelCrossing();
+            cancelCushion();
+            lenis.reset();
+            mode = 'body';
+            lenis.scrollTo(lenis.limit, { duration: 0.95, easing: easeMagnet, force: true });
+            return;
+          }
+
+          if (mode === 'returning') {
+            if (isUp) return; // keep gliding to the cover
+            lenis.reset();
+            mode = 'hero';
+          }
+
+          if (mode === 'cushion' && cushion) {
+            if (isUp) feedCushion(step);
+            else if (isDown) releaseCushionDown(step);
+            return;
+          }
+
+          if (crossing || lenis.isLocked) return;
+
+          const current = reader.scrollTop;
+          const body = bodyTop();
+          if (mode === 'hero' && current >= body - 0.5) mode = 'body';
+
+          if (isDown) {
+            if (mode === 'hero') {
+              enterBody();
+              return;
+            }
+            lenis.scrollTo(Math.min(lenis.limit, lenis.targetScroll + step), {
+              duration: 0.55,
+              easing: easeSoft,
+              force: true,
+            });
+            return;
+          }
+
+          // isUp
+          if (mode === 'hero') {
+            if (current > 2) backToHero();
+            return;
+          }
+          const remaining = lenis.targetScroll - body;
+          if (remaining - step < -0.5) {
+            enterCushion(freshGesture && atRestAtTop(), false);
+            feedCushion(step - Math.max(0, remaining));
+            return;
+          }
+          lenis.scrollTo(Math.max(0, lenis.targetScroll - step), {
+            duration: 0.55,
+            easing: easeSoft,
+            force: true,
+          });
+        },
+        { signal },
+      );
+
+      let lastScrollSeen = 0;
+      const updateScrollState = () => {
+        hudFrame = 0;
+        const top = reader.scrollTop;
+        const body = bodyTop();
+        const movingUp = top < lastScrollSeen - 0.05;
+        lastScrollSeen = top;
+
+        // Native momentum (or a scrollbar drag) carried the article past its
+        // top edge without coming through the wheel/touch handlers: catch it
+        // with the band, carrying its velocity in.
+        if (mode === 'body' && !cushion && !crossing && movingUp && top < body - 0.5) {
+          enterCushion(false, touchActive);
+        }
+
+        document.documentElement.classList.toggle('reader-body', top > body * 0.55);
+
+        if (tickButtons.length > 0) {
+          const line = top + reader.clientHeight * 0.3;
+          let current = 0;
+          headings.forEach((heading, index) => {
+            if (topInFlow(heading) <= line) current = index;
+          });
+          tickButtons.forEach((button, index) => {
+            const active = index === current;
+            button.classList.toggle('is-active', active);
+            if (active) button.setAttribute('aria-current', 'true');
+            else button.removeAttribute('aria-current');
+          });
+        }
+      };
+      const scheduleScrollState = () => {
+        if (!hudFrame) hudFrame = window.requestAnimationFrame(updateScrollState);
+      };
+      reader.addEventListener('scroll', scheduleScrollState, { passive: true, signal });
+      updateScrollState();
+      if (window.location.hash) applyLocationHash(false);
+
+      reader.dataset.readerReady = '1';
+    }
+
+    document.addEventListener('astro:page-load', initArticleReader);
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initArticleReader, { once: true });
+    } else {
+      initArticleReader();
+    }
+  </script>
+
+
+
+
+
+<style is:global>
+  .reader-shell {
+    position: relative;
+    z-index: 1;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  
+  .reader-shell .reader {
+    height: 100dvh;
+    outline: none;
+  }
+
+  .reader-shell .reader:focus-visible {
+    outline: none;
+  }
+
+  /* — vertical scroller driven by Lenis; one magnetic crossing hero → body — */
+  .reader-shell .article-scroll {
+    height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scroll-behavior: auto;
+  }
+
+  .reader-shell .reader-flow {
+    position: relative;
+  }
+
+  /* — cover: transparent, no panel, takes the first viewport — */
+  .reader-shell .reader-hero {
+    display: flex;
+    align-items: center;
+    min-height: 100dvh;
+    padding: clamp(76px, 9vh, 104px) clamp(24px, 7vw, 96px) clamp(58px, 7vh, 80px)
+      clamp(88px, 7vw, 112px);
+  }
+
+  .reader-shell .reader-hero__inner {
+    width: min(640px, 60vw);
+  }
+
+  .reader-shell .post__back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: var(--space-5);
+    color: var(--color-muted);
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    transition: color var(--dur-quick) var(--ease-out-quart);
+  }
+
+  .reader-shell .post__back:hover {
+    color: var(--color-klein-600);
+  }
+
+  .reader-shell .post__eyebrow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .reader-shell .post__dot {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background-color: var(--color-faint);
+  }
+
+  .reader-shell .post__title {
+    max-width: 18em;
+    margin-top: 14px;
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: clamp(2rem, 1.3rem + 2.4vw, 3.2rem);
+    font-weight: 800;
+    line-height: 1.16;
+    letter-spacing: 0.005em;
+    text-wrap: balance;
+  }
+
+  .reader-shell .post__title-en {
+    margin-top: 10px;
+    color: var(--color-muted);
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    letter-spacing: 0.22em;
+  }
+
+  .reader-shell .post__lead {
+    max-width: 38em;
+    margin-top: var(--space-5);
+    color: var(--color-ink-2);
+    font-family: var(--font-cjk);
+    font-size: clamp(1.02rem, 0.94rem + 0.3vw, 1.2rem);
+    line-height: 1.8;
+    text-wrap: pretty;
+  }
+
+  .reader-shell .post__cover {
+    margin: var(--space-5) 0 0;
+  }
+
+  .reader-shell .post__cover img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-md);
+  }
+
+  .reader-shell .post__tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: var(--space-5) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .reader-shell .post__tags li {
+    display: inline-flex;
+  }
+
+  .reader-shell .tag {
+    /* material: .pill-chip in styles/shell.css */
+    height: 24px;
+    padding: 0 10px;
+  }
+
+  .reader-shell .post__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4) var(--space-7);
+    margin: var(--space-6) 0 0;
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--color-line);
+  }
+
+  .reader-shell .post__meta div {
+    display: grid;
+    gap: 5px;
+  }
+
+  .reader-shell .post__meta dd {
+    color: var(--color-ink);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+
+  /* — cue to scroll into the body (a horizontal signal bar) — */
+  .reader-shell .reader-cue {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: var(--space-7);
+    padding: 4px 0;
+    color: var(--color-ink);
+    transition: color var(--dur-quick) var(--ease-out-quart);
+  }
+
+  .reader-shell .reader-cue__track {
+    position: relative;
+    display: block;
+    width: 52px;
+    height: 2px;
+    overflow: hidden;
+    border-radius: 2px;
+    background-color: color-mix(in oklab, var(--color-ink) 18%, transparent);
+  }
+
+  .reader-shell .reader-cue__pulse {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 18px;
+    border-radius: 2px;
+    background-color: var(--color-klein-500);
+    animation: reader-cue-pulse 2.2s var(--ease-inout-quart) infinite;
+  }
+
+  @keyframes reader-cue-pulse {
+    0% {
+      transform: translateX(-20px);
+      opacity: 0;
+    }
+    20% {
+      opacity: 1;
+    }
+    80% {
+      opacity: 1;
+    }
+    100% {
+      transform: translateX(54px);
+      opacity: 0;
+    }
+  }
+
+  .reader-shell .reader-cue__text {
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    letter-spacing: 0.05em;
+  }
+
+  .reader-shell .reader-cue__meta {
+    color: var(--color-muted);
+    letter-spacing: 0.1em;
+  }
+
+  .reader-shell .reader-cue:hover,
+  .reader-shell .reader-cue:focus-visible {
+    color: var(--color-klein-600);
+  }
+
+  .reader-shell .reader-cue:hover .reader-cue__track,
+  .reader-shell .reader-cue:focus-visible .reader-cue__track {
+    background-color: color-mix(in oklab, var(--color-klein-500) 22%, transparent);
+  }
+
+  /* — body: one continuous centered frosted card — */
+  .article-scroll .reader-body {
+    display: block;
+    padding: clamp(28px, 5vh, 56px) clamp(22px, 8vw, 96px)
+      calc(clamp(72px, 12vh, 140px) + clamp(180px, 36vh, 420px));
+  }
+
+  .article-scroll .body-panel {
+    display: flex;
+    flex-direction: column;
+    width: min(700px, 100%);
+    margin-inline: auto;
+    padding: clamp(20px, 2.5vw, 34px) clamp(18px, 2.8vw, 38px) clamp(18px, 2.2vw, 28px);
+    border-radius: var(--radius-xl);
+    /* material: [data-glass='body'] in styles/glass.css */
+    outline: none;
+  }
+
+  .article-scroll .body-panel__bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: var(--space-5);
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .article-scroll .body-panel__label {
+    white-space: nowrap;
+  }
+
+  .article-scroll .body-panel__ticks {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+  }
+
+  .article-scroll .body-tick {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    cursor: pointer;
+  }
+
+  .article-scroll .body-tick::before {
+    content: '';
+    display: block;
+    width: 100%;
+    height: 2px;
+    border-radius: 2px;
+    background-color: color-mix(in oklab, var(--color-ink) 20%, transparent);
+    transition:
+      background-color var(--dur-quick) var(--ease-out-quart),
+      height var(--dur-quick) var(--ease-out-quart),
+      transform var(--dur-quick) var(--ease-out-expo);
+  }
+
+  .article-scroll .body-tick:hover::before,
+  .article-scroll .body-tick:focus-visible::before {
+    height: 3px;
+    background-color: color-mix(in oklab, var(--color-klein-500) 60%, transparent);
+  }
+
+  .article-scroll .body-tick.is-active::before {
+    height: 3px;
+    background-color: var(--color-klein-500);
+    transform: scaleX(1.08);
+  }
+
+  .article-scroll .body-panel__count {
+    color: var(--color-muted);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .article-scroll .body-slide {
+    min-width: 0;
+  }
+
+  .article-scroll .body-slide > :first-child {
+    margin-top: 0;
+  }
+
+  .article-scroll .body-slide > :last-child {
+    margin-bottom: 0;
+  }
+
+  .article-scroll .body-slide > h2:first-child {
+    margin-top: 0;
+    margin-bottom: 1em;
+    padding-top: 0;
+    border-top: 0;
+    font-size: clamp(1.35rem, 1.15rem + 0.8vw, 1.75rem);
+  }
+
+  .article-scroll .body-panel__hint {
+    margin-top: var(--space-4);
+    color: var(--color-muted);
+    letter-spacing: 0.06em;
+    text-align: center;
+  }
+
+  .article-scroll .body-panel__foot {
+    margin-top: var(--space-4);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--color-line);
+  }
+
+  /* — pager — */
+  .article-scroll .post__pager {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .article-scroll .pager {
+    display: grid;
+    gap: 7px;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-lg);
+    background-color: color-mix(in oklab, var(--color-panel) 52%, transparent);
+    transition:
+      border-color var(--dur-quick) var(--ease-out-quart),
+      background-color var(--dur-quick) var(--ease-out-quart),
+      transform var(--dur-base) var(--ease-out-quart);
+  }
+
+  .article-scroll .pager--next {
+    justify-items: end;
+    text-align: right;
+  }
+
+  .article-scroll .pager--empty {
+    visibility: hidden;
+  }
+
+  .article-scroll .pager__dir {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .article-scroll .pager__title {
+    color: var(--color-ink);
+    font-family: var(--font-cjk);
+    font-size: 0.98rem;
+    font-weight: 700;
+    line-height: 1.4;
+    transition: color var(--dur-quick) var(--ease-out-quart);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .article-scroll .pager:not(.pager--empty):hover,
+    .article-scroll .pager:not(.pager--empty):focus-visible {
+      border-color: var(--color-line-strong);
+      background-color: var(--color-panel);
+      box-shadow: var(--shadow-raise);
+      transform: translateY(-2px);
+    }
+
+    .article-scroll .pager:not(.pager--empty):hover .pager__title,
+    .article-scroll .pager:not(.pager--empty):focus-visible .pager__title {
+      color: var(--color-klein-600);
+    }
+  }
+
+  html.reader-body .obs-cursor__locator {
+    visibility: hidden !important;
+    opacity: 0 !important;
+  }
+
+  /* — responsive — */
+  @media (max-width: 1099px) {
+    .reader-shell .reader-hero {
+      padding: 76px 28px 64px clamp(88px, 7vw, 112px);
+    }
+
+    .reader-shell .reader-hero__inner {
+      width: min(640px, 68vw);
+    }
+
+    .article-scroll .reader-body {
+      padding-inline: 28px;
+    }
+  }
+
+  @media (max-width: 1023px) {
+    .reader-shell .reader-hero {
+      align-items: flex-start;
+      padding: 84px 22px 96px;
+    }
+
+    .reader-shell .reader-hero__inner {
+      width: min(680px, 100%);
+      margin: 0 auto;
+    }
+
+    .article-scroll .reader-body {
+      padding-inline: 20px;
+    }
+  }
+
+  @media (max-width: 639px) {
+    .reader-shell .reader-hero {
+      padding: 74px 20px 92px;
+    }
+
+    .reader-shell .post__lead {
+      font-size: 0.98rem;
+      line-height: 1.78;
+    }
+
+    .reader-shell .reader-cue {
+      margin-top: var(--space-6);
+    }
+
+    .reader-shell .reader-cue__meta {
+      display: none;
+    }
+
+    .article-scroll .reader-body {
+      padding: 24px 12px calc(84px + 24vh);
+    }
+
+    .article-scroll .body-panel {
+      padding: 18px 16px 16px;
+      border-radius: var(--radius-lg);
+    }
+
+    .article-scroll .body-panel__bar {
+      gap: 8px;
+      margin-bottom: var(--space-4);
+      padding-bottom: var(--space-3);
+    }
+
+    .article-scroll .body-panel__hint {
+      font-size: 0.56rem;
+      letter-spacing: 0.04em;
+    }
+
+    .article-scroll .post__pager {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+
+    .article-scroll .pager {
+      padding: 10px 12px;
+    }
+
+    .article-scroll .pager--empty {
+      display: none;
+    }
+
+    .article-scroll .pager--next {
+      justify-items: start;
+      text-align: left;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .article-scroll .body-panel__label {
+      display: none;
+    }
+
+    .article-scroll .body-panel__ticks {
+      margin-left: 0;
+    }
+
+    .article-scroll .body-panel__count {
+      margin-left: auto;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reader-shell .reader-cue__pulse {
+      animation: none;
+      transform: translateX(17px);
+      opacity: 1;
+    }
+  }
+</style>
+<style>
+  .post__notice {
+    margin: 0 0 var(--space-5);
+    padding: 10px 14px;
+    border-left: 2px solid var(--color-klein-500);
+    border-radius: var(--radius-sm);
+    background-color: color-mix(in oklab, var(--color-klein-500) 8%, transparent);
+    color: var(--color-ink-2);
+    font-size: var(--fs-sm);
+    line-height: 1.7;
+  }
+</style>

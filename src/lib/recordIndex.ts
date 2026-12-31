@@ -4,6 +4,9 @@
  * can import them.
  */
 
+import type { Locale } from '@/i18n/types';
+import { localePath } from '@/i18n/paths';
+
 export type IndexSortId =
   | 'sort-latest'
   | 'sort-earliest'
@@ -21,12 +24,17 @@ export const INDEX_SORT_IDS: readonly IndexSortId[] = [
 
 export const DEFAULT_INDEX_SORT: IndexSortId = 'sort-latest';
 
-/** Record index page (archive · faceted view). */
+/** Record index page (archive · faceted view), locale-neutral. */
 export const RECORD_INDEX_PATH = '/articles/archive/index/';
 
-/** Deep link into the record index with one tag facet pre-selected (`?tags=`). */
-export function recordIndexTagHref(tag: string): string {
-  return `${RECORD_INDEX_PATH}?tags=${encodeURIComponent(tag)}`;
+/** Localized record index path. */
+export function recordIndexPath(locale: Locale = 'zh'): string {
+  return localePath(locale, RECORD_INDEX_PATH);
+}
+
+/** Deep link into the record index with one canonical tag facet pre-selected (`?tags=`). */
+export function recordIndexTagHref(tag: string, locale: Locale = 'zh'): string {
+  return `${recordIndexPath(locale)}?tags=${encodeURIComponent(tag)}`;
 }
 
 export function isIndexSortId(value: string): value is IndexSortId {
@@ -35,8 +43,9 @@ export function isIndexSortId(value: string): value is IndexSortId {
 
 export interface IndexRecord {
   id: string;
+  /** Localized display title. */
   title: string;
-  titleEn: string;
+  /** Localized URL. */
   href: string;
   /** Publication / last-revision epochs (ms) for sorting. */
   pubTime: number;
@@ -45,6 +54,7 @@ export interface IndexRecord {
   dateLabel: string;
   updatedLabel: string | null;
   year: string;
+  /** Canonical (Chinese) category / tag keys used for filtering + URL params. */
   dir1: string | null;
   dir2: string | null;
   tags: string[];

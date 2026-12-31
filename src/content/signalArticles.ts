@@ -1,7 +1,7 @@
 /**
  * Shared article shapes for the homepage signal gallery and terrain generator.
- * Data now lives in the `articles` content collection (`src/content/articles/`),
- * queried through `@/lib/articles`.
+ * Data now lives in the `articles` / `articlesEn` content collections
+ * (`src/content/articles/`), queried through `@/lib/articles`.
  */
 
 export interface SignalSection {
@@ -11,12 +11,20 @@ export interface SignalSection {
 
 export interface SignalArticle {
   id: string;
+  /** Localized display title / excerpt for the current route locale. */
   title: string;
-  titleEn: string;
   excerpt: string;
-  excerptEn: string;
   createdAt: string;
+  /** Canonical tags / sections (Chinese record). */
   tags: string[];
   sections: SignalSection[];
   href: string;
+  /** Canonical terrain payload — stable across locales. */
+  terrain: {
+    id: string;
+    title: string;
+    tags: readonly string[];
+    excerpt: string;
+    sections: readonly SignalSection[];
+  };
 }

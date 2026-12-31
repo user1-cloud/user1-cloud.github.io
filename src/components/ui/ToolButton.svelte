@@ -17,6 +17,7 @@
     href,
     target,
     rel,
+    hreflang,
     onclick,
     class: className = '',
   }: ToolButtonProps = $props();
@@ -40,6 +41,7 @@
     {href}
     {target}
     {rel}
+    hreflang={hreflang}
     aria-label={label}
     aria-current={current ? 'page' : undefined}
     tabindex={disabled ? -1 : undefined}

@@ -1,0 +1,19 @@
+---
+import ArticleView from '@/views/ArticleView.astro';
+import { getArticles } from '@/lib/articles';
+
+export async function getStaticPaths() {
+  const articles = await getArticles('en');
+  return articles.map((article, index) => ({
+    params: { id: article.id },
+    props: {
+      article,
+      newer: articles[index - 1] ?? null,
+      older: articles[index + 1] ?? null,
+    },
+  }));
+}
+
+const { article, newer, older } = Astro.props;
+---
+<ArticleView article={article} newer={newer} older={older} />

@@ -26,6 +26,7 @@ export interface ToolButtonProps {
   href?: string;
   target?: string;
   rel?: string;
+  hreflang?: string;
   onclick?: (event: MouseEvent) => void;
   class?: string;
 }

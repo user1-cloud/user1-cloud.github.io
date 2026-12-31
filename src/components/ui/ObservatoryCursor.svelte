@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { t, type MessageKey } from '@/i18n';
+  import { translate, type Locale, type MessageKey } from '@/i18n';
+
+  let { locale = 'zh' }: { locale?: Locale } = $props();
 
   interface TargetInfo {
     state: 'arrow' | 'link' | 'signal' | 'section' | 'enter' | 'menu' | 'toggle' | 'select';
@@ -156,7 +158,7 @@
       const text = el.querySelector('.qm__label')?.textContent?.trim() || el.textContent?.trim();
       const aria = el.getAttribute('aria-label')?.trim();
       label =
-        railTitle || aria || (text ? text.slice(0, 18) : '') || t(STATE_ACTION[fallbackState]);
+        railTitle || aria || (text ? text.slice(0, 18) : '') || translate(locale, STATE_ACTION[fallbackState]);
     }
     return { state: fallbackState, label };
   }
@@ -728,7 +730,8 @@
               x: rawX,
               y: rawY,
               state: (magnetic ? magnetic.state : pointerFocusMode) as 'select' | 'link',
-              label: t(
+              label: translate(
+                locale,
                 (magnetic ? magnetic.state : pointerFocusMode) === 'link'
                   ? 'cursor.action.open'
                   : 'cursor.action.beacon',
@@ -742,7 +745,7 @@
                 x: rawX,
                 y: rawY,
                 state: magnetic.state,
-                label: t(magnetic.state === 'link' ? 'cursor.action.open' : 'cursor.action.beacon'),
+                label: translate(locale, magnetic.state === 'link' ? 'cursor.action.open' : 'cursor.action.beacon'),
                 el: null,
               }
             : null;
@@ -1199,7 +1202,7 @@
   </div>
 
   <div class="obs-cursor__locator" data-glass="surface" data-cursor-locator>
-    <span class="obs-cursor__locator-mode" data-cursor-mode>{t('cursor.locator')}</span>
+    <span class="obs-cursor__locator-mode" data-cursor-mode>{translate(locale, 'cursor.locator')}</span>
   </div>
 </div>
 

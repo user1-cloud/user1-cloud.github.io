@@ -20,6 +20,14 @@ const siteFontSubset = {
 // https://astro.build/config
 export default defineConfig({
   site: 'https://user1-cloud.github.io',
+  // URL-based locales: Chinese keeps the unprefixed routes (existing URLs stay
+  // valid), English lives under /en/... . Pages are rendered per locale at build
+  // time, each with its own <html lang> and hreflang alternates.
+  i18n: {
+    defaultLocale: 'zh',
+    locales: ['zh', 'en'],
+    routing: { prefixDefaultLocale: false },
+  },
   integrations: [svelte(), siteFontSubset],
   devToolbar: { enabled: false },
   // Astro's ClientRouter prefetches every same-origin link as soon as it enters

@@ -5,11 +5,14 @@
  * event: if Vite ever duplicates this module chunk, the other copy still picks
  * the change up (decisions §5 fallback). Broadcasts are idempotent.
  *
- * SSR: every field starts at its "paper / zh" default so the server markup and
- * the first client render match; `hydrateUi()` syncs from the DOM in onMount.
+ * The active locale is NOT stored here: it is decided by the route (`/` vs
+ * `/en/...`), rendered into `<html lang>` at build time and passed to islands
+ * as a `locale` prop.
+ *
+ * SSR: every field starts at its "paper" default so the server markup and the
+ * first client render match; `hydrateUi()` syncs from the DOM in onMount.
  */
 
-import { isLocale, localeTag, type Locale } from '@/i18n/types';
 import { isBrowser, readStorage, writeStorage } from '@/lib/platform';
 
 export type Theme = 'paper' | 'void';
@@ -32,7 +35,6 @@ const SYNC_EVENT = 'observatory:state';
 
 const KEYS = {
   theme: 'observatory:theme',
-  locale: 'observatory:locale',
   density: 'observatory:density',
 } as const;
 
@@ -52,8 +54,6 @@ const nextId = () => (sequence += 1);
 class UiStore {
   /** `paper` | `void` — mirrors <html data-theme> */
   theme = $state<Theme>('paper');
-  /** `zh` | `en` — mirrors <html lang> */
-  locale = $state<Locale>('zh');
   /** Section currently crossing the scroll focal band (scroll-spy is in SideRail). */
   activeSection = $state<SectionId>('observe');
   /** ShowcasePanel body open state (memory only, default open). */
@@ -88,14 +88,6 @@ class UiStore {
     if (isBrowser) document.documentElement.dataset.theme = theme;
   }
 
-  setLocale(locale: Locale, broadcast = true): void {
-    if (this.locale === locale) return;
-    this.locale = locale;
-    if (isBrowser) document.documentElement.lang = localeTag(locale);
-    writeStorage(KEYS.locale, locale);
-    if (broadcast) publish({ origin: INSTANCE, key: 'locale', value: locale });
-  }
-
   setDensity(density: Density, broadcast = true): void {
     if (this.density === density) return;
     this.density = density;
@@ -116,8 +108,6 @@ function receive(event: Event): void {
   if (!detail || detail.origin === INSTANCE) return;
   if (detail.key === 'theme' && (detail.value === 'paper' || detail.value === 'void')) {
     ui.setTheme(detail.value, false);
-  } else if (detail.key === 'locale' && isLocale(detail.value)) {
-    ui.setLocale(detail.value, false);
   } else if (detail.key === 'density' && (detail.value === 'comfy' || detail.value === 'compact')) {
     ui.setDensity(detail.value, false);
   }
@@ -130,10 +120,8 @@ export function hydrateUi(): void {
   if (!isBrowser || ui.hydrated) return;
   const root = document.documentElement;
   const theme: Theme = root.dataset.theme === 'void' ? 'void' : 'paper';
-  const locale: Locale = root.lang.toLowerCase().startsWith('en') ? 'en' : 'zh';
   const density = readStorage(KEYS.density);
   ui.theme = theme;
-  ui.locale = locale;
   if (density === 'compact' || density === 'comfy') ui.density = density;
   ui.hydrated = true;
   // Lets the inline bootstrap skip entrance choreography if hydration never happens.

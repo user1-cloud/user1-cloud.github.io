@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import Icon from '@/components/ui/Icon.svelte';
-  import { t } from '@/i18n';
-  import { hydrateUi, ui } from '@/state/ui.svelte';
+  import { translate, type Locale } from '@/i18n';
+  import { localePath } from '@/i18n/paths';
+  import { hydrateUi } from '@/state/ui.svelte';
   import { readHashId } from '@/lib/hashNav';
   import { prefersReducedMotion } from '@/lib/motion';
   import { refitAllTags, tagFit } from '@/lib/tagFit';
@@ -17,9 +18,19 @@
 
   interface Props {
     records: IndexRecord[];
+    /** Route locale — records arrive already localized; labels map canonical keys → display names. */
+    locale?: Locale;
+    /** Canonical zh tag → English label (from paired article files). */
+    tagLabels?: Record<string, string>;
+    /** Canonical zh category → English label. */
+    dirLabels?: Record<string, string>;
   }
 
-  let { records }: Props = $props();
+  let { records, locale = 'zh', tagLabels = {}, dirLabels = {} }: Props = $props();
+
+  const tagText = (name: string): string => (locale === 'en' ? (tagLabels[name] ?? name) : name);
+  const dirText = (name: string): string => (locale === 'en' ? (dirLabels[name] ?? name) : name);
+  const archiveHref = $derived(localePath(locale, '/articles/archive/'));
 
   let category = $state<string | null>(null);
   let subcategory = $state<string | null>(null);
@@ -33,8 +44,21 @@
     count: number;
   }
 
-  const byCountThenName = (a: FacetItem, b: FacetItem) =>
-    b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN');
+  const byCountThenName = (a: FacetItem, b: FacetItem) => {
+    const diff = b.count - a.count;
+    if (diff !== 0) return diff;
+    const left = locale === 'en' ? dirText(a.name) : a.name;
+    const right = locale === 'en' ? dirText(b.name) : b.name;
+    return left.localeCompare(right, locale === 'en' ? 'en' : 'zh-Hans-CN');
+  };
+
+  const byTagCountThenName = (a: FacetItem, b: FacetItem) => {
+    const diff = b.count - a.count;
+    if (diff !== 0) return diff;
+    const left = tagText(a.name);
+    const right = tagText(b.name);
+    return left.localeCompare(right, locale === 'en' ? 'en' : 'zh-Hans-CN');
+  };
 
   const categories = $derived.by<FacetItem[]>(() => {
     const counts = new Map<string, number>();
@@ -60,7 +84,7 @@
     for (const record of records) {
       for (const tag of record.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     }
-    return [...counts].map(([name, count]) => ({ name, count })).sort(byCountThenName);
+    return [...counts].map(([name, count]) => ({ name, count })).sort(byTagCountThenName);
   });
 
   const years = $derived.by<FacetItem[]>(() => {
@@ -88,8 +112,7 @@
     return sortIndexRecords(list, sort);
   });
 
-  const titleOf = (record: IndexRecord): string =>
-    ui.locale === 'en' ? record.titleEn : record.title;
+  const titleOf = (record: IndexRecord): string => record.title;
 
   function dirsOf(record: IndexRecord): string[] {
     const dirs = [record.dir1, record.dir2].filter((value): value is string => Boolean(value));
@@ -221,21 +244,21 @@
 
   /* Titles change width with the locale — re-fit the tag chips afterwards. */
   $effect(() => {
-    void ui.locale;
+    void locale;
     if (!mounted) return;
     void tick().then(() => refitAllTags());
   });
 </script>
 
-<section class="tools" aria-label={t('index.toolsAria')}>
+<section class="tools" aria-label={translate(locale, 'index.toolsAria')}>
   <div class="viewbar">
-    <a class="pill-btn viewbar__switch" href="/articles/archive/">
-      <span class="eyebrow">{t('index.toArchive')}</span>
+    <a class="pill-btn viewbar__switch" href={archiveHref}>
+      <span class="eyebrow">{translate(locale, 'index.toArchive')}</span>
       <span class="viewbar__icon" aria-hidden="true"><Icon name="arrow-right" size={12} stroke={1.7} /></span>
     </a>
   </div>
   <div class="facet">
-    <span class="facet__label eyebrow">{t('index.filterCategory')}</span>
+    <span class="facet__label eyebrow">{translate(locale, 'index.filterCategory')}</span>
     <div class="facet__chips">
       <button
         type="button"
@@ -244,7 +267,7 @@
         aria-pressed={category === null}
         onclick={() => pickCategory(null)}
       >
-        {t('index.all')}
+        {translate(locale, 'index.all')}
       </button>
       {#each categories as item (item.name)}
         <button
@@ -254,7 +277,7 @@
           aria-pressed={category === item.name}
           onclick={() => pickCategory(category === item.name ? null : item.name)}
         >
-          {item.name}
+          {dirText(item.name)}
           <span class="facet__count num">{item.count}</span>
         </button>
       {/each}
@@ -263,7 +286,7 @@
 
   {#if category !== null && subcategories.length > 0}
     <div class="facet">
-      <span class="facet__label eyebrow">{t('index.filterSubcategory')}</span>
+      <span class="facet__label eyebrow">{translate(locale, 'index.filterSubcategory')}</span>
       <div class="facet__chips">
         <button
           type="button"
@@ -272,7 +295,7 @@
           aria-pressed={subcategory === null}
           onclick={() => pickSubcategory(null)}
         >
-          {t('index.all')}
+          {translate(locale, 'index.all')}
         </button>
         {#each subcategories as item (item.name)}
           <button
@@ -282,7 +305,7 @@
             aria-pressed={subcategory === item.name}
             onclick={() => pickSubcategory(subcategory === item.name ? null : item.name)}
           >
-            {item.name}
+            {dirText(item.name)}
             <span class="facet__count num">{item.count}</span>
           </button>
         {/each}
@@ -292,7 +315,7 @@
 
   {#if tags.length > 0}
     <div class="facet">
-      <span class="facet__label eyebrow">{t('index.filterTag')}</span>
+      <span class="facet__label eyebrow">{translate(locale, 'index.filterTag')}</span>
       <div class="facet__chips">
         {#each tags as item (item.name)}
           <button
@@ -302,7 +325,7 @@
             aria-pressed={activeTags.includes(item.name)}
             onclick={() => toggleTag(item.name)}
           >
-            {item.name}
+            {tagText(item.name)}
             <span class="facet__count num">{item.count}</span>
           </button>
         {/each}
@@ -312,7 +335,7 @@
 
   {#if years.length > 1}
     <div class="facet">
-      <span class="facet__label eyebrow">{t('index.filterYear')}</span>
+      <span class="facet__label eyebrow">{translate(locale, 'index.filterYear')}</span>
       <div class="facet__chips">
         <button
           type="button"
@@ -321,7 +344,7 @@
           aria-pressed={year === null}
           onclick={() => pickYear(null)}
         >
-          {t('index.all')}
+          {translate(locale, 'index.all')}
         </button>
         {#each years as item (item.name)}
           <button
@@ -341,18 +364,18 @@
 
   <div class="tools__foot">
     <span class="eyebrow tools__count" role="status" aria-live="polite">
-      {t('index.count', { shown: filtered.length, total: records.length })}
+      {translate(locale, 'index.count', { shown: filtered.length, total: records.length })}
     </span>
     {#if hasActiveFilters}
       <button type="button" class="page-pill pill-btn tools__reset" onclick={resetFilters}>
-        <span>{t('index.reset')}</span>
+        <span>{translate(locale, 'index.reset')}</span>
       </button>
     {/if}
   </div>
 </section>
 
 {#if filtered.length > 0}
-  <ol class="rows" aria-label={t('index.listAria')}>
+  <ol class="rows" aria-label={translate(locale, 'index.listAria')}>
     {#each filtered as record (record.id)}
       {@const categoriesOfRecord = dirsOf(record)}
       {@const isUpdatedSort = sort === 'sort-updated'}
@@ -363,13 +386,13 @@
             class="entry__link"
             href={record.href}
             data-cursor="signal"
-            data-cursor-label={t('signals.open')}
+            data-cursor-label={translate(locale, 'signals.open')}
             aria-label={titleOf(record)}
           ></a>
           <time
             class="entry__date num"
             datetime={(isUpdatedSort && record.updatedLabel ? record.updatedLabel : record.dateLabel).replaceAll('.', '-')}
-            title={record.updatedLabel ? t('index.revisedOn', { date: record.updatedLabel }) : undefined}
+            title={record.updatedLabel ? translate(locale, 'index.revisedOn', { date: record.updatedLabel }) : undefined}
           >
             {isUpdatedSort && record.updatedLabel ? record.updatedLabel : record.dateLabel}
           </time>
@@ -380,22 +403,22 @@
                 {#each categoriesOfRecord as part, partIndex (partIndex)}
                   {#if partIndex > 0}<span class="entry__category-sep" aria-hidden="true">/</span>{/if}
                   <span class={partIndex < categoriesOfRecord.length - 1 ? 'entry__category-parent' : 'entry__category-leaf'}>
-                    {part}
+                    {dirText(part)}
                   </span>
                 {/each}
               </span>
             {/if}
           </span>
           <span class="entry__reading num">
-            {t('index.reading', { minutes: record.readingMinutes })}
+            {translate(locale, 'index.reading', { minutes: record.readingMinutes })}
           </span>
           <span class="entry__tags" data-entry-tags use:tagFit>
             {#each record.tags as tag (tag)}
               <a
                 class="entry__tag pill-chip pill-chip--action"
-                href={recordIndexTagHref(tag)}
+                href={recordIndexTagHref(tag, locale)}
                 onclick={(event) => onTagClick(event, tag)}
-              >{tag}</a>
+              >{tagText(tag)}</a>
             {/each}
             <span class="entry__tag entry__more pill-chip" hidden></span>
           </span>
@@ -406,11 +429,11 @@
   </ol>
 {:else if records.length > 0}
   <div class="empty" data-glass="surface">
-    <p class="empty__title">{t('index.emptyTitle')}</p>
-    <p class="empty__hint">{t('index.emptyHint')}</p>
+    <p class="empty__title">{translate(locale, 'index.emptyTitle')}</p>
+    <p class="empty__hint">{translate(locale, 'index.emptyHint')}</p>
     {#if hasActiveFilters}
       <button type="button" class="page-pill pill-btn" onclick={resetFilters}>
-        <span>{t('index.reset')}</span>
+        <span>{translate(locale, 'index.reset')}</span>
       </button>
     {/if}
   </div>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { t, type MessageKey } from '@/i18n';
-  import { hydrateUi, ui } from '@/state/ui.svelte';
+  import { translate, type MessageKey, type Locale } from '@/i18n';
+  import { hydrateUi } from '@/state/ui.svelte';
   import { readHashId, scrollToHashTarget, writeHash } from '@/lib/hashNav';
   import { prefersReducedMotion } from '@/lib/motion';
   import Icon from './Icon.svelte';
@@ -10,12 +10,6 @@
     id: string;
     href: string;
     label: string;
-    /** English label used when the active locale is `en`. */
-    labelEn?: string;
-    /** English anchor id used when the active locale is `en` (optional). */
-    idEn?: string;
-    /** English href used when the active locale is `en` (defaults to `#idEn`). */
-    hrefEn?: string;
     date?: string;
     active?: boolean;
     /** Relative bar length, 0–1. */
@@ -40,6 +34,8 @@
     scroller?: string;
     /** Items select an in-page target via `observatory:select` instead of navigating. */
     selectable?: boolean;
+    /** Route locale — item labels arrive already localized for it. */
+    locale?: Locale;
   }
 
   let {
@@ -52,6 +48,7 @@
     spy = false,
     scroller,
     selectable = false,
+    locale = 'zh',
   }: Props = $props();
 
   interface NavConfig {
@@ -64,6 +61,7 @@
     spy: boolean;
     scroller?: string;
     selectable: boolean;
+    locale: Locale;
   }
 
   const readProps = (): NavConfig => ({
@@ -76,6 +74,7 @@
     spy,
     scroller,
     selectable,
+    locale,
   });
 
   const signatureOf = (c: NavConfig): string =>
@@ -84,9 +83,6 @@
         it.id,
         it.href,
         it.label,
-        it.labelEn ?? '',
-        it.idEn ?? '',
-        it.hrefEn ?? '',
         it.date ?? '',
         it.active ? 1 : 0,
         it.weight ?? '',
@@ -99,33 +95,24 @@
       spy: c.spy,
       scroller: c.scroller ?? '',
       selectable: c.selectable,
+      locale: c.locale,
     });
 
   // Right rail is a persistent island: on soft navigations Astro keeps this
   // instance and updates its props in place. `cfg` is the content currently
   // shown; it is swapped only after the quick fade-out so every content change
   // reads as fade out -> fade in (never an instant text swap).
-  let cfg = $state<NavConfig>({ items, label, labelKey, caption, captionKey, display, spy, scroller, selectable });
+  let cfg = $state<NavConfig>({ items, label, labelKey, caption, captionKey, display, spy, scroller, selectable, locale });
   const navItems = $derived(cfg.items);
   const navDisplay = $derived(cfg.display);
   const navSpy = $derived(cfg.spy);
   const navSelectable = $derived(cfg.selectable);
   const navScroller = $derived(cfg.scroller);
-  const navLabel = $derived(cfg.labelKey ? t(cfg.labelKey) : (cfg.label ?? t('nav.dateLabel')));
-  const navCaption = $derived(cfg.captionKey ? t(cfg.captionKey) : (cfg.caption ?? t('nav.caption')));
-  const itemText = (item: SignalNavItem): string =>
-    ui.locale === 'en' && item.labelEn ? item.labelEn : item.label;
+  const navLabel = $derived(cfg.labelKey ? translate(cfg.locale, cfg.labelKey) : (cfg.label ?? translate(cfg.locale, 'nav.dateLabel')));
+  const navCaption = $derived(cfg.captionKey ? translate(cfg.locale, cfg.captionKey) : (cfg.caption ?? translate(cfg.locale, 'nav.caption')));
+  const itemText = (item: SignalNavItem): string => item.label;
 
-  /** Items mapped to the active locale's anchors (bilingual pages with per-language heading ids). */
-  const localizedItems = $derived.by(() => {
-    if (ui.locale !== 'en') return navItems;
-    return navItems.map((item) => {
-      if (!item.idEn && !item.hrefEn) return item;
-      const id = item.idEn ?? item.id;
-      const href = item.hrefEn ?? (item.href.startsWith('#') ? `#${id}` : item.href);
-      return { ...item, id, href };
-    });
-  });
+  const localizedItems = $derived(navItems);
 
   const OUT_MS = 90;
   const IN_MS = 180;
@@ -406,7 +393,7 @@
   <button
     type="button"
     class={`signal-toggle${mobileOpen ? ' is-open' : ''}${fadePhase === 'out' ? ' is-fading-out' : ''}${fadePhase === 'in' ? ' is-fading-in' : ''}`}
-    aria-label={mobileOpen ? t('nav.close') : t('nav.open')}
+    aria-label={mobileOpen ? translate(locale, 'nav.close') : translate(locale, 'nav.open')}
     aria-expanded={mobileOpen}
     aria-controls="signal-nav-panel"
     bind:this={toggleEl}

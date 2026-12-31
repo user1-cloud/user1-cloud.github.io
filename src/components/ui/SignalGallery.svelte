@@ -1,20 +1,22 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { SignalArticle } from '@/content/signalArticles';
-  import { t } from '@/i18n';
+  import { translate, type Locale } from '@/i18n';
   import { prefersReducedMotion } from '@/lib/motion';
   import type { TerrainResult } from '@/lib/signal/terrain';
   import { peekSignalTerrain, prefetchSignalTerrain } from '@/lib/signal/terrainClient';
   import { STAGE_ANCHOR_X } from '@/lib/telescope/renderer';
-  import { hydrateUi, ui } from '@/state/ui.svelte';
+  import { hydrateUi } from '@/state/ui.svelte';
   import Icon from './Icon.svelte';
 
   interface Props {
-    /** Newest-first articles, passed from the page (content collection). */
+    /** Newest-first articles, passed from the page (content collection), already localized. */
     articles: SignalArticle[];
+    /** Route locale for UI copy. */
+    locale?: Locale;
   }
 
-  let { articles }: Props = $props();
+  let { articles, locale = 'zh' }: Props = $props();
 
   interface Rect {
     x: number;
@@ -712,7 +714,7 @@
         swatches = buildSwatches(terrain, article, cell);
         drawnKey = '';
       };
-      const cached = peekSignalTerrain(article, dims);
+      const cached = peekSignalTerrain(article.terrain, dims);
       if (cached) {
         commit(cached);
       } else {
@@ -725,7 +727,7 @@
         swatches = [];
         drawnKey = '';
         const requestKey = nextKey;
-        const task = prefetchSignalTerrain(article, dims)
+        const task = prefetchSignalTerrain(article.terrain, dims)
           .then((terrain) => {
             if (key !== requestKey) return;
             commit(terrain);
@@ -954,7 +956,7 @@
       const rect = rectOf(spot, slot, geo);
       const article = articleFor(slot, nextIndex);
       const dims = terrainDims(rect.w, rect.h);
-      const task = prefetchSignalTerrain(article, dims).catch(() => {});
+      const task = prefetchSignalTerrain(article.terrain, dims).catch(() => {});
       trackBootWork(task);
     }
   }
@@ -1081,12 +1083,12 @@
       style="z-index: {20 - block.slot};"
       href={block.article.href}
       data-cursor="signal"
-      data-cursor-label={t('signals.open')}
+      data-cursor-label={translate(locale, 'signals.open')}
       data-signal-slot={block.slot}
       data-article-id={block.article.id}
       data-grid-cols={block.cols}
       data-grid-rows={block.rows}
-      aria-label="{ui.locale === 'en' ? block.article.titleEn : block.article.title} · {t('signals.open')}"
+      aria-label={`${block.article.title} · ${translate(locale, 'signals.open')}`}
       {@attach (node) => registerBlock(node, block.key)}
     >
       <span class="signal-block__frame" aria-hidden="true"></span>
@@ -1099,7 +1101,7 @@
       <span class="signal-block__tag" aria-hidden="true">
         {#if block.slot === 0}
           <i class="signal-block__tag-dot"></i>
-          {t('signals.latest')} · {shortDate(block.article.createdAt)}
+          {translate(locale, 'signals.latest')} · {shortDate(block.article.createdAt)}
         {:else}
           SIGNAL {String(block.slot + 1).padStart(2, '0')} · {shortDate(block.article.createdAt)}
         {/if}
@@ -1107,11 +1109,11 @@
 
       <span class="signal-block__meta" aria-hidden="true">
         <span class="signal-block__title">
-          {ui.locale === 'en' ? block.article.titleEn : block.article.title}
+          {block.article.title}
         </span>
         <span class="signal-block__desc">
           <span class="signal-block__desc-inner">
-            {ui.locale === 'en' ? block.article.excerptEn : block.article.excerpt}
+            {block.article.excerpt}
           </span>
         </span>
         <span class="signal-block__sub">

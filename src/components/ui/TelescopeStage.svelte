@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { t } from '@/i18n';
   import { prefersReducedMotion } from '@/lib/motion';
   import { buildRadioTelescope } from '@/lib/telescope/mesh';
   import { NoiseField, type NoisePalette } from '@/lib/telescope/noise';

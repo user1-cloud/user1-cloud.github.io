@@ -5,7 +5,6 @@ import '@/styles/base.css';
 import '@/styles/glass.css';
 import '@/styles/shell.css';
 import SkipLink from '@/components/ui/SkipLink.svelte';
-import PageI18n from '@/components/ui/PageI18n.svelte';
 import BootLoader from '@/components/ui/BootLoader.svelte';
 import Stage from '@/components/ui/Stage.svelte';
 import SideRail from '@/components/ui/SideRail.svelte';
@@ -15,7 +14,9 @@ import StatusRegion from '@/components/ui/StatusRegion.svelte';
 import { ClientRouter } from 'astro:transitions';
 import { zh } from '@/i18n/zh';
 import { en } from '@/i18n/en';
-import type { MessageKey } from '@/i18n';
+import type { MessageKey, Locale } from '@/i18n';
+import { localeTag } from '@/i18n/types';
+import { localePath, splitLocalePath } from '@/i18n/paths';
 import { pageClassOf, serializeStageConfig, type StagePageConfig } from '@/lib/stageConfig';
 import notoSubsetUrl from '@/assets/fonts/noto-sans-sc-subset.woff2?url';
 
@@ -24,11 +25,6 @@ interface NavItem {
   id: string;
   href: string;
   label: string;
-  labelEn?: string;
-  /** English anchor id used when the active locale is `en` (optional). */
-  idEn?: string;
-  /** English href used when the active locale is `en` (defaults to `#idEn`). */
-  hrefEn?: string;
   date?: string;
   active?: boolean;
   weight?: number;
@@ -47,10 +43,10 @@ interface NavConfig {
 }
 
 interface Props {
+  /** Route locale — decides <html lang>, copy defaults and the locale handed to islands. */
+  locale: Locale;
   title?: string;
-  titleEn?: string;
   description?: string;
-  descriptionEn?: string;
   /** Target background scene; its kind also decides the page class. */
   stage?: StagePageConfig;
   /**
@@ -63,10 +59,9 @@ interface Props {
 }
 
 const {
-  title = zh['meta.title'],
-  titleEn = en['meta.title'],
-  description = zh['meta.description'],
-  descriptionEn = en['meta.description'],
+  locale,
+  title = locale === 'en' ? en['meta.title'] : zh['meta.title'],
+  description = locale === 'en' ? en['meta.description'] : zh['meta.description'],
   stage = { kind: 'home' } as StagePageConfig,
   stageInline = false,
   nav,
@@ -74,17 +69,23 @@ const {
 
 const stageConfig = serializeStageConfig(stage);
 const pageClass = pageClassOf(stage);
+
+/* canonical + hreflang alternates for this page in both locales */
+const site = Astro.site ?? new URL('https://user1-cloud.github.io');
+const currentPath = Astro.url.pathname;
+const { rest: localeNeutralPath } = splitLocalePath(currentPath);
+const canonicalUrl = new URL(currentPath, site).href;
+const zhUrl = new URL(localePath('zh', localeNeutralPath), site).href;
+const enUrl = new URL(localePath('en', localeNeutralPath), site).href;
+/* Server-rendered target of the rail's language button (same page, other locale). */
+const langSwitchHref = localePath(locale === 'en' ? 'zh' : 'en', localeNeutralPath);
 ---
 
 <!doctype html>
 <html
-  lang="zh-CN"
+  lang={localeTag(locale)}
   class="no-js"
   data-theme="paper"
-  data-title-zh={title}
-  data-title-en={titleEn}
-  data-description-zh={description}
-  data-description-en={descriptionEn}
 >
   <head>
     <meta charset="utf-8" />
@@ -92,6 +93,10 @@ const pageClass = pageClassOf(stage);
     <meta name="generator" content={Astro.generator} />
     <meta name="description" content={description} />
     <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="alternate" hreflang="zh-CN" href={zhUrl} />
+    <link rel="alternate" hreflang="en" href={enUrl} />
+    <link rel="alternate" hreflang="x-default" href={zhUrl} />
     <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" sizes="180x180" />
     <link rel="alternate" type="application/rss+xml" title="Static Void Observatory" href="/rss.xml" />
@@ -112,7 +117,8 @@ const pageClass = pageClassOf(stage);
 
     <ClientRouter />
 
-    <!-- no-flash bootstrap: switch on JS, restore theme + locale before first paint -->
+    <!-- no-flash bootstrap: switch on JS and restore the theme before first paint.
+         The locale is decided by the URL and already server-rendered into <html lang>. -->
     <script is:inline>
       (function () {
         var d = document.documentElement;
@@ -138,32 +144,8 @@ const pageClass = pageClassOf(stage);
             } catch (e) {}
           }
           root.setAttribute('data-theme', theme);
-          return (function () {
-            try {
-              var locale = localStorage.getItem('observatory:locale');
-              if (locale === 'en') {
-                root.setAttribute('lang', 'en');
-                return true;
-              } else if (locale === 'zh') {
-                root.setAttribute('lang', 'zh-CN');
-              }
-            } catch (e) {
-              /* storage blocked — fall back to the server defaults */
-            }
-            return false;
-          })();
         }
-        function applyDocMeta(doc, root, english) {
-          var title = english ? root.dataset.titleEn : root.dataset.titleZh;
-          if (title) doc.title = title;
-          var meta = doc.querySelector('meta[name="description"]');
-          if (meta) {
-            var desc = english ? root.dataset.descriptionEn : root.dataset.descriptionZh;
-            if (desc) meta.setAttribute('content', desc);
-          }
-        }
-        var isEnglish = applyPrefs(d);
-        if (isEnglish) applyDocMeta(document, d, true);
+        applyPrefs(d);
 
         /* Direct-load boot layer: show it before first paint (once per document).
            In-site soft navigations keep the document, so they never show it. */
@@ -231,14 +213,14 @@ const pageClass = pageClassOf(stage);
         }, 2600);
 
         /* Astro's router swaps <html> attributes from the next document, which
-           would drop `js`, the saved theme and the locale. Patch them on the
-           incoming document before the swap so nothing flashes. */
+           would drop `js` and the saved theme. Patch them on the incoming
+           document before the swap so nothing flashes. The incoming document's
+           `lang` comes from its own route and is kept as-is. */
         document.addEventListener('astro:before-swap', function (event) {
           var nextDoc = event.newDocument;
           if (!nextDoc) return;
           var nextRoot = nextDoc.documentElement;
-          var english = applyPrefs(nextRoot);
-          if (english) applyDocMeta(nextDoc, nextRoot, true);
+          applyPrefs(nextRoot);
           if (d.classList.contains('is-booted')) nextRoot.classList.add('is-booted');
         });
       })();
@@ -246,24 +228,23 @@ const pageClass = pageClassOf(stage);
   </head>
 
   <body data-page-class={pageClass}>
-    <SkipLink client:load />
-    <PageI18n client:load />
-    <BootLoader client:load transition:persist="site-boot" />
+    <SkipLink locale={locale} client:load />
+    <BootLoader locale={locale} client:load transition:persist="site-boot" />
 
     <!-- Shared shell — mounted once per page, persisted across navigations:
          Stage backdrop, left rail, right SignalNav (non-home), custom cursor,
          status region. Only the page body inside the default slot changes. -->
-    {!stageInline && <Stage client:load transition:persist="observatory-stage" />}
+    {!stageInline && <Stage locale={locale} client:load transition:persist="observatory-stage" />}
     <script is:inline type="application/json" id="stage-config" set:html={stageConfig}></script>
 
     <slot />
 
-    <SideRail client:load transition:persist="site-rail" />
+    <SideRail locale={locale} switchHref={langSwitchHref} client:load transition:persist="site-rail" />
     {/* Right rail persists across non-home pages: kept mounted on soft
         navigation, its props update in place (Svelte renderer setProps) and the
         component animates content changes itself (quick fade out -> fade in). */}
-    {nav && <SignalNav client:idle transition:persist="site-nav" {...nav} />}
-    <ObservatoryCursor client:load transition:persist="site-cursor" />
+    {nav && <SignalNav locale={locale} client:idle transition:persist="site-nav" {...nav} />}
+    <ObservatoryCursor locale={locale} client:load transition:persist="site-cursor" />
     <StatusRegion client:idle transition:persist="site-status" />
 
     <script>

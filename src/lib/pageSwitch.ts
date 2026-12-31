@@ -35,6 +35,7 @@
  */
 
 import { prefersReducedMotion } from './motion';
+import { splitLocalePath } from '@/i18n/paths';
 
 const delay = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
@@ -91,7 +92,9 @@ function isReduced(): boolean {
 /* ── Title switch slab (kept as-is) ─────────────────────────────────────── */
 
 function targetHasTitle(pathname: string): boolean {
-  const p = pathname.replace(/\/+$/, '') || '/';
+  // Compare in locale-neutral space so /en/... routes get the same treatment.
+  const { rest } = splitLocalePath(pathname);
+  const p = rest.replace(/\/+$/, '') || '/';
   if (p === '/') return false; // home owns the hero display instead
   return p === '/about' || p === '/beacon' || p === '/articles' || p.startsWith('/articles/');
 }

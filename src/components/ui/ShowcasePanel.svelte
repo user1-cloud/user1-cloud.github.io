@@ -1,7 +1,8 @@
 <script lang="ts">
+  let { locale = 'zh' }: { locale?: Locale } = $props();
   import { onMount } from 'svelte';
   import { getPanelCopy } from '@/content/demo';
-  import { t } from '@/i18n';
+  import { translate, type Locale } from '@/i18n';
   import { refraction, reveal, tilt } from '@/lib/attachments';
   import { copyPageLink, toggleDensity, togglePanel } from '@/state/actions';
   import { hydrateUi, ui } from '@/state/ui.svelte';
@@ -14,7 +15,7 @@
   const attachTilt = tilt({ max: 3.5 });
   const attachRefraction = refraction();
 
-  const panelCopy = $derived(getPanelCopy(ui.locale));
+  const panelCopy = $derived(getPanelCopy(locale));
 
   let root = $state<HTMLElement | null>(null);
   let copied = $state(false);
@@ -69,14 +70,14 @@
     {@attach attachRefraction}
   >
     <PanelHeader
-      title={t('panel.title')}
+      title={translate(locale, 'panel.title')}
       open={ui.panelOpen}
       compact={ui.density === 'compact'}
       {copied}
       labels={{
-        copy: t('panel.copy'),
-        copyDone: t('panel.copyDone'),
-        density: t('panel.density'),
+        copy: translate(locale, 'panel.copy'),
+        copyDone: translate(locale, 'panel.copyDone'),
+        density: translate(locale, 'panel.density'),
       }}
       onToggle={togglePanel}
       onCopy={handleCopy}

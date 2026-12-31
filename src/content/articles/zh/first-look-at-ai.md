@@ -1,8 +1,6 @@
 ---
 title: '初步认识AI——历史、LLM与扩散模型'
-titleEn: 'A First Look at AI — History, LLMs and Diffusion Models'
 description: '「AI」这个词为什么现在才流行？从四代 AI 的技术变迁，到 LLM 与扩散模型两条主线，再到人类哪些工作真正会被替代。'
-descriptionEn: 'Why did the word "AI" only go mainstream after 2022? Four generations of AI, the two main lines of LLM and diffusion models, and which human work is really at risk.'
 pubDate: '2026-12-31T15:00:00+08:00'
 heroImage: ''
 dir1: '人工智能'

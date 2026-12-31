@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { t, type MessageKey } from '@/i18n';
-  import { toggleLocale, toggleTheme } from '@/state/actions';
+  import { translate, type MessageKey, type Locale } from '@/i18n';
+  import { localePath, splitLocalePath, switchLocalePath } from '@/i18n/paths';
+  import { toggleTheme } from '@/state/actions';
   import { hydrateUi, ui } from '@/state/ui.svelte';
   import { STATION } from '@/content/station';
   import Icon from './Icon.svelte';
@@ -12,38 +13,44 @@
     id: 'observe' | 'articles' | 'archive' | 'about' | 'beacon';
     key: MessageKey;
     icon: IconName;
+    /** Locale-neutral path — prefixed for the active locale at render time. */
     href: string;
   }
 
+  /** Shape returned by `/search-index.json` and `/en/search-index.json` (already localized). */
   interface SearchItem {
     id: string;
     href: string;
     title: string;
-    titleEn: string;
     description: string;
-    descriptionEn: string;
     tags: string[];
     dirs: string[];
+    keywords: string;
     date: string;
   }
 
   interface Props {
     /** Optional override; by default the active item follows the current URL. */
     current?: NavItem['id'];
+    /** Route locale (from BaseLayout). */
+    locale?: Locale;
+    /** Server-rendered counterpart URL for the language button (same page, other locale). */
+    switchHref?: string;
   }
 
-  let { current }: Props = $props();
+  let { current, locale = 'zh', switchHref = '/' }: Props = $props();
 
   /**
    * The rail is part of the shared site shell and persists across navigations,
-   * so it works out its own `aria-current` from the active path.
+   * so it works out its own `aria-current` from the active path (locale-neutral).
    */
   function currentFromPath(pathname: string): NavItem['id'] {
-    if (pathname === '/' || pathname === '') return 'observe';
-    if (pathname.startsWith('/about')) return 'about';
-    if (pathname.startsWith('/articles/archive')) return 'archive';
-    if (pathname.startsWith('/articles')) return 'articles';
-    if (pathname.startsWith('/beacon')) return 'beacon';
+    const { rest } = splitLocalePath(pathname);
+    if (rest === '/' || rest === '') return 'observe';
+    if (rest.startsWith('/about')) return 'about';
+    if (rest.startsWith('/articles/archive')) return 'archive';
+    if (rest.startsWith('/articles')) return 'articles';
+    if (rest.startsWith('/beacon')) return 'beacon';
     return 'observe';
   }
 
@@ -51,6 +58,14 @@
     typeof window === 'undefined' ? 'observe' : currentFromPath(window.location.pathname),
   );
   const resolvedCurrent = $derived(current ?? pathCurrent);
+
+  /** Current location mirrored into state so the language link keeps query + hash. */
+  let locPath = $state(typeof window === 'undefined' ? '' : window.location.pathname);
+  let locSearch = $state(typeof window === 'undefined' ? '' : window.location.search);
+  let locHash = $state(typeof window === 'undefined' ? '' : window.location.hash);
+  const langHref = $derived(
+    locPath === '' ? switchHref : switchLocalePath(locPath, locSearch, locHash),
+  );
 
   const NAV: readonly NavItem[] = [
     { id: 'observe', key: 'nav.observe', icon: 'target', href: '/' },
@@ -66,36 +81,31 @@
   let searchLoading = $state(false);
   let searchFailed = $state(false);
   let searchInput = $state<HTMLInputElement | null>(null);
-  let searchLoaded = false;
+  let loadedLocale: Locale | null = null;
 
   const query = $derived(searchQuery.trim().toLowerCase());
   const results = $derived.by(() => {
     if (!query) return [];
     const terms = query.split(/\s+/).filter(Boolean);
     return searchIndex.filter((item) => {
-      const haystack = [
-        item.title,
-        item.titleEn,
-        item.description,
-        item.descriptionEn,
-        ...item.tags,
-        ...item.dirs,
-      ]
+      const haystack = [item.title, item.description, item.keywords, ...item.tags, ...item.dirs]
         .join(' ')
         .toLowerCase();
       return terms.every((term) => haystack.includes(term));
     });
   });
 
-  const resultTitle = (item: SearchItem): string =>
-    ui.locale === 'en' ? item.titleEn : item.title;
-  const resultDescription = (item: SearchItem): string =>
-    ui.locale === 'en' ? item.descriptionEn : item.description;
+  const resultTitle = (item: SearchItem): string => item.title;
+  const resultDescription = (item: SearchItem): string => item.description;
 
   onMount(() => {
     hydrateUi();
     const sync = () => {
-      pathCurrent = currentFromPath(window.location.pathname);
+      const { pathname, search, hash } = window.location;
+      pathCurrent = currentFromPath(pathname);
+      locPath = pathname;
+      locSearch = search;
+      locHash = hash;
     };
     sync();
     document.addEventListener('astro:page-load', sync);
@@ -106,16 +116,26 @@
     };
   });
 
+  /* Persisted across locale switches (zh ↔ /en/): drop the old language's index. */
+  $effect(() => {
+    if (loadedLocale !== null && loadedLocale !== locale) {
+      loadedLocale = null;
+      searchIndex = [];
+      if (searchOpen) void loadSearchIndex();
+    }
+  });
+
   async function loadSearchIndex(): Promise<void> {
-    if (searchLoaded || searchLoading) return;
+    if (loadedLocale === locale || searchLoading) return;
     searchLoading = true;
     searchFailed = false;
     try {
-      const response = await fetch('/search-index.json');
+      const endpoint = localePath(locale, '/search-index.json');
+      const response = await fetch(endpoint);
       if (!response.ok) throw new Error(`search index ${response.status}`);
       const data = await response.json();
       searchIndex = Array.isArray(data) ? data : [];
-      searchLoaded = true;
+      loadedLocale = locale;
     } catch {
       searchFailed = true;
     } finally {
@@ -153,14 +173,14 @@
 
 <!-- Fixed-position glass button cluster (no full-height sidebar): navigation
      floats at the left edge on desktop and as a bottom pill on mobile. -->
-<nav class="dock" id="rail" aria-label={t('nav.label')}>
+<nav class="dock" id="rail" aria-label={translate(locale, 'nav.label')}>
   <div class="dock__group">
     {#each NAV as item, index (item.key)}
       <ToolButton
         variant="rail"
         icon={item.icon}
-        label={t(item.key)}
-        href={item.href}
+        label={translate(locale, item.key)}
+        href={localePath(locale, item.href)}
         current={item.id === resolvedCurrent}
       />
     {/each}
@@ -168,12 +188,12 @@
 
   <span class="dock__rule" aria-hidden="true"></span>
 
-  <div class="dock__group" role="group" aria-label={t('a11y.tools')}>
+  <div class="dock__group" role="group" aria-label={translate(locale, 'a11y.tools')}>
     <ToolButton
       class="js-only"
       variant="rail"
       icon={ui.theme === 'paper' ? 'moon' : 'sun'}
-      label={t('rail.tools.theme')}
+      label={translate(locale, 'rail.tools.theme')}
       asSwitch
       pressed={ui.theme === 'void'}
       onclick={toggleTheme}
@@ -182,14 +202,15 @@
       class="js-only"
       variant="rail"
       icon="language"
-      label={t('rail.tools.lang')}
-      onclick={toggleLocale}
+      label={translate(locale, locale === 'en' ? 'rail.tools.langToZh' : 'rail.tools.langToEn')}
+      href={langHref}
+      hreflang={locale === 'en' ? 'zh-CN' : 'en'}
     />
     <ToolButton
       class="js-only"
       variant="rail"
       icon="search"
-      label={t('rail.tools.search')}
+      label={translate(locale, 'rail.tools.search')}
       expanded={searchOpen}
       controls="site-search"
       haspopup="dialog"
@@ -198,7 +219,7 @@
     <ToolButton
       variant="rail"
       icon="github"
-      label={t('rail.tools.github')}
+      label={translate(locale, 'rail.tools.github')}
       href={STATION.repository}
       target="_blank"
       rel="noopener noreferrer"
@@ -212,7 +233,7 @@
       type="button"
       class="search-scrim__dismiss"
       tabindex="-1"
-      aria-label={t('search.close')}
+      aria-label={translate(locale, 'search.close')}
       onclick={() => void closeSearch()}
     ></button>
     <div
@@ -224,11 +245,11 @@
       tabindex="-1"
     >
       <header class="search-panel__head">
-        <span class="eyebrow" id="site-search-title">{t('search.title')}</span>
+        <span class="eyebrow" id="site-search-title">{translate(locale, 'search.title')}</span>
         <button
           type="button"
           class="search-panel__close"
-          aria-label={t('search.close')}
+          aria-label={translate(locale, 'search.close')}
           onclick={() => void closeSearch()}
         >
           <Icon name="close" size={16} stroke={1.6} />
@@ -244,8 +265,8 @@
           bind:value={searchQuery}
           type="search"
           class="search-panel__input"
-          placeholder={t('search.placeholder')}
-          aria-label={t('search.placeholder')}
+          placeholder={translate(locale, 'search.placeholder')}
+          aria-label={translate(locale, 'search.placeholder')}
           autocomplete="off"
           spellcheck="false"
         />
@@ -253,15 +274,15 @@
 
       <p class="search-panel__status eyebrow" role="status" aria-live="polite">
         {#if searchLoading}
-          {t('search.loading')}
+          {translate(locale, 'search.loading')}
         {:else if searchFailed}
-          {t('search.failed')}
+          {translate(locale, 'search.failed')}
         {:else if !query}
-          {t('search.empty')}
+          {translate(locale, 'search.empty')}
         {:else if results.length === 0}
-          {t('search.noResults')}
+          {translate(locale, 'search.noResults')}
         {:else}
-          {t('search.resultCount', { count: results.length })}
+          {translate(locale, 'search.resultCount', { count: results.length })}
         {/if}
       </p>
 

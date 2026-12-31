@@ -1,0 +1,111 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import RecordList from '@/components/ui/RecordList.astro';
+import { formatDate, getArticles } from '@/lib/articles';
+import { translate, type MessageKey } from '@/i18n';
+import { localePath } from '@/i18n/paths';
+import type { Locale } from '@/i18n/types';
+
+interface Props {
+  locale?: Locale;
+}
+const { locale = 'zh' } = Astro.props;
+const tr = (key: MessageKey, params?: Record<string, string | number>): string =>
+  translate(locale, key, params);
+
+const allArticles = await getArticles(locale);
+const records = allArticles.slice(0, 5);
+const latest = records[0];
+const navItems = records.map((article, index) => ({
+  id: `article-${article.id}`,
+  href: `#article-${article.id}`,
+  label: article.title,
+  date: formatDate(article.pubDate),
+  weight: Math.max(0.3, 1 - index * 0.14),
+}));
+---
+
+<BaseLayout
+  locale={locale}
+  title={tr('records.metaTitle')}
+  description={tr('records.metaDescription')}
+  stage={{ kind: 'record' }}
+  nav={{ items: navItems, labelKey: 'records.navLabel', captionKey: 'nav.caption', spy: true }}
+>
+  <div class="page-shell">
+    <main id="main" tabindex="-1" class="page-main">
+      <header class="page-head">
+        <div class="page-top">
+          <h1 class="page-title" data-switch="page-title">{tr('records.title')}</h1>
+        </div>
+        <dl class="page-stats">
+          <div class="page-stat--lead">
+            <dt class="eyebrow">{tr('records.statCount')}</dt>
+            <dd class="num">{records.length}</dd>
+          </div>
+          <div>
+            <dt class="eyebrow">{tr('records.statLatest')}</dt>
+            <dd class="num">{latest ? formatDate(latest.pubDate) : '—'}</dd>
+          </div>
+        </dl>
+      </header>
+
+      <section class="recent" aria-label={tr('records.recentAria')}>
+        <RecordList articles={records} locale={locale} />
+      </section>
+
+      {records.length === 0 ? (
+        <p class="page-empty">
+          <span>{tr('records.emptyBefore')}</span><code>src/content/articles/zh/</code><span>{tr('records.emptyAfter')}</span>
+        </p>
+      ) : null}
+
+      {records.length > 0 ? (
+        <a class="page-pill pill-btn archive__more" href={localePath(locale, '/articles/archive/')}>
+          <span class="archive__more-label eyebrow">{tr('records.archiveLabel')}</span>
+          <span class="archive__more-text">{tr('records.viewAll', { count: allArticles.length })}</span>
+          <span class="archive__more-arrow" aria-hidden="true">→</span>
+        </a>
+      ) : null}
+    </main>
+  </div>
+</BaseLayout>
+
+<style>
+  .recent {
+    margin-top: var(--space-8);
+  }
+
+  .archive__more {
+    display: flex;
+    width: 100%;
+    margin-top: var(--space-6);
+    padding: var(--space-4) var(--space-5);
+    justify-content: space-between;
+  }
+
+  .archive__more-label {
+    flex: none;
+  }
+
+  .archive__more-text {
+    flex: 1 1 auto;
+    font-family: var(--font-cjk);
+  }
+
+  .archive__more-arrow {
+    flex: none;
+    transition: transform var(--dur-base) var(--ease-out-expo);
+  }
+
+  .archive__more:hover .archive__more-arrow,
+  .archive__more:focus-visible .archive__more-arrow {
+    transform: translateX(4px);
+  }
+
+  @media (max-width: 639px) {
+    .page-stats div:nth-child(2) {
+      display: none;
+    }
+  }
+</style>

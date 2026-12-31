@@ -105,6 +105,7 @@ export const en: Record<MessageKey, string> = {
   'about.channelCopyPrompt': 'Copy the {label} number manually:',
   'about.channelCopyFailed': 'Copy failed — please copy the number manually',
   'about.copiedShort': 'Copied',
+  'about.uncategorized': 'Uncategorized',
   'about.bandsEmpty': 'No records yet — the bands are quiet.',
 
   'beacon.metaTitle': 'Beacons · Static Void Observatory',
@@ -138,6 +139,8 @@ export const en: Record<MessageKey, string> = {
   'article.newer': 'NEWER RECORD',
   'article.older': 'OLDER RECORD',
   'article.bodyFallback': 'Body',
+  'article.untranslatedNotice':
+    'The English version of this record is not ready yet — the original Chinese text is shown below.',
 
   'hero.display': 'OBSERVATORY',
   'hero.subtitle': 'Static Void Observatory',
@@ -190,6 +193,8 @@ export const en: Record<MessageKey, string> = {
   'rail.tools.theme': 'DAY / NIGHT',
   'rail.tools.lang': 'LANGUAGE',
   'rail.tools.langShort': '中',
+  'rail.tools.langToEn': 'Switch to English',
+  'rail.tools.langToZh': 'Switch to 中文',
   'rail.tools.search': 'SEARCH',
   'rail.tools.github': 'GITHUB REPOSITORY',
 
