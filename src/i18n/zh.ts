@@ -248,7 +248,7 @@ export const zh = {
   'toast.theme.paper': '已切换到浅色主题',
   'toast.theme.void': '已切换到暗色主题',
   'toast.locale.zh': '界面语言已切换为中文',
-  'toast.locale.en': '语言已切换为 English',
+  'toast.locale.en': '界面语言已切换为英文',
   'toast.density.comfy': '布局密度：宽松',
   'toast.density.compact': '布局密度：紧凑',
 } as const;

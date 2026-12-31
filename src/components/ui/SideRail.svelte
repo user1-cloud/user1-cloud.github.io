@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import { translate, type MessageKey, type Locale } from '@/i18n';
   import { localePath, splitLocalePath, switchLocalePath } from '@/i18n/paths';
-  import { toggleTheme } from '@/state/actions';
+  import { announce, toggleTheme } from '@/state/actions';
   import { hydrateUi, ui } from '@/state/ui.svelte';
   import { STATION } from '@/content/station';
   import Icon from './Icon.svelte';
@@ -83,6 +83,54 @@
   let searchInput = $state<HTMLInputElement | null>(null);
   let loadedLocale: Locale | null = null;
 
+  /* — language-switch toast —
+     The language button is a real link, so the switch is a (soft) navigation.
+     Record the intended target on click; both the persisted-instance path
+     (soft navigation updates `locale`) and the remount path (hard navigation)
+     consume it once and announce in the new language. */
+  const LOCALE_INTENT_KEY = 'observatory:localeSwitch';
+
+  function writeLocaleIntent(next: Locale): void {
+    try {
+      window.sessionStorage.setItem(LOCALE_INTENT_KEY, next);
+    } catch {
+      /* storage unavailable — soft navigation still works through the effect */
+    }
+  }
+
+  function consumeLocaleIntent(): Locale | null {
+    try {
+      const value = window.sessionStorage.getItem(LOCALE_INTENT_KEY);
+      if (value !== 'zh' && value !== 'en') return null;
+      window.sessionStorage.removeItem(LOCALE_INTENT_KEY);
+      return value;
+    } catch {
+      return null;
+    }
+  }
+
+  function announceLocale(target: Locale): void {
+    announce(translate(target, target === 'en' ? 'toast.locale.en' : 'toast.locale.zh'));
+  }
+
+  function onLangClick(event: MouseEvent): void {
+    if (event.defaultPrevented || event.button !== 0) return;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    writeLocaleIntent(locale === 'en' ? 'zh' : 'en');
+  }
+
+  let lastLocale: Locale | null = null;
+  $effect(() => {
+    const current = locale;
+    if (lastLocale === null) {
+      lastLocale = current;
+      return;
+    }
+    if (lastLocale === current) return;
+    lastLocale = current;
+    if (consumeLocaleIntent() === current) announceLocale(current);
+  });
+
   const query = $derived(searchQuery.trim().toLowerCase());
   const results = $derived.by(() => {
     if (!query) return [];
@@ -110,6 +158,8 @@
     sync();
     document.addEventListener('astro:page-load', sync);
     document.addEventListener('astro:after-swap', sync);
+    /* Hard navigation after a language click remounts this island once. */
+    if (consumeLocaleIntent() === locale) announceLocale(locale);
     return () => {
       document.removeEventListener('astro:page-load', sync);
       document.removeEventListener('astro:after-swap', sync);
@@ -205,6 +255,7 @@
       label={translate(locale, locale === 'en' ? 'rail.tools.langToZh' : 'rail.tools.langToEn')}
       href={langHref}
       hreflang={locale === 'en' ? 'zh-CN' : 'en'}
+      onclick={onLangClick}
     />
     <ToolButton
       class="js-only"
